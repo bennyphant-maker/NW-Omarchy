@@ -22,6 +22,7 @@ step config
 step dclick
 step themed
 step gestures
+step psmouse
 step alacritty
 # xlibre last: it's the only step that does a system-wide pacman-managed
 # swap (xorg-server → xlibre-xserver). Run it after everything else is

@@ -85,6 +85,17 @@ If you upgrade picom past v13 and the schema changes, the relevant docs are in `
 
 Polybar's `[module/battery]` defaults to `BAT0` / `ADP1`. Verify with `ls /sys/class/power_supply/`. If yours is `BAT1` or `AC0`, edit `~/.local/share/nw-omarchy/default/polybar/config.ini` (or override in your shim).
 
+### Synaptics touchpad cursor jumps (LEN2072, ThinkPad T14/P14s Gen 2i)
+
+The `SynPS/2 Synaptics TouchPad` on LEN2072 hardware can drop PS/2 packets; libinput then logs `kernel bug: Touch jump detected and discarded` and the cursor jumps across the screen. `install/psmouse.sh` detects `LEN2072` in `/sys/bus/serio/devices/serio*/firmware_id` and installs `/etc/modprobe.d/nw-psmouse.conf`:
+
+```conf
+softdep psmouse pre: i2c_i801
+options psmouse synaptics_intertouch=1
+```
+
+This switches the touchpad from `SynPS/2` to SMBus/RMI4 InterTouch (`Synaptics TM3471-030`, `protocol: SynSMBus`) on the next boot; the TrackPoint moves to the RMI4 pass-through port and still works. `linux-omarchy` 7.3/7.4 does not yet include the upstream `LEN2072` allowlist or F12 read-size optimization, so the explicit module option is required for now. On other touchpads the install step skips this file (forcing InterTouch can break models without SMBus Host Notify). Uninstall removes the modprobe file and restores any pre-existing one.
+
 ### bspwmrc is shell, not config
 
 Reload bspwm config with `bspc wm -r` (re-execs `bspwmrc`). Reload sxhkd separately with `pkill -USR1 -x sxhkd`. They're independent daemons.

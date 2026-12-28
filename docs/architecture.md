@@ -31,8 +31,9 @@ This is the same pattern Omarchy uses for hypr/bash. The shims are the only file
 6. **dclick.sh** — compile `nw-omarchy-desktop-dclick` from `src/` for the host architecture (rebuilt when the source changes, tracked as `file`).
 7. **themed.sh** — wire nw-omarchy templates into Omarchy's theme refresh flow, detect the Omarchy 3 (`~/.config/omarchy/current`) or 4 (`~/.local/state/omarchy/current`) state dir, and point the stable `~/.local/state/nw-omarchy/omarchy-current` symlink at it.
 8. **gestures.sh** — configure libinput gestures for the X11 session.
-9. **alacritty.sh** — import the nw-omarchy terminal keybindings.
-10. **xlibre.sh** — trust the XLibre signing key, add or repair the official `[xlibre-stable]` binary repo (backing up `/etc/pacman.conf`), full-upgrade, extend the package set, then install or swap to XLibre last. Tracks the signing key, pacman.conf edit, newly installed XLibre packages, and every xorg/xf86 package the swap displaced.
+9. **psmouse.sh** — on confirmed `LEN2072` Synaptics touchpads only, install `/etc/modprobe.d/nw-psmouse.conf` (backed up and tracked as `file`) to force SMBus/RMI4 InterTouch and avoid PS/2 cursor jumps. Skips other hardware.
+10. **alacritty.sh** — import the nw-omarchy terminal keybindings.
+11. **xlibre.sh** — trust the XLibre signing key, add or repair the official `[xlibre-stable]` binary repo (backing up `/etc/pacman.conf`), full-upgrade, extend the package set, then install or swap to XLibre last. Tracks the signing key, pacman.conf edit, newly installed XLibre packages, and every xorg/xf86 package the swap displaced.
 
 Every step honours `$DRY_RUN`. With `DRY_RUN=1` (the default), commands are printed with a `[dry]` prefix and never run.
 

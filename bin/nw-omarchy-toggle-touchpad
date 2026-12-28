@@ -10,18 +10,24 @@ if ! command -v xinput >/dev/null 2>&1; then
 fi
 
 found=0
-xinput list --name-only 2>/dev/null | while IFS= read -r name; do
-    case "$name" in
-        *[Tt]ouchpad*|*[Tt]rackpad*)
-            cur=$(xinput list-props "$name" 2>/dev/null | awk -F: '/Device Enabled/{gsub(/[ \t]/,"",$2); print $2; exit}')
-            if [ "$cur" = "1" ]; then
-                xinput disable "$name"
-                notify-send -u low "󰟸  Touchpad disabled"
-            else
-                xinput enable "$name"
-                notify-send -u low "󰟸  Touchpad enabled"
-            fi
-            found=1
-            ;;
-    esac
-done
+while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    props=$(xinput list-props "$name" 2>/dev/null || true)
+    # Match by capability rather than name: SMBus/RMI4 touchpads report names
+    # like "Synaptics TM3471-030" that contain neither touchpad nor trackpad.
+    printf '%s\n' "$props" | grep -q 'libinput Tapping Enabled' || continue
+    cur=$(printf '%s\n' "$props" | awk -F: '/Device Enabled/{gsub(/[ \t]/,"",$2); print $2; exit}')
+    if [ "$cur" = "1" ]; then
+        xinput disable "$name"
+        notify-send -u low "󰟸  Touchpad disabled"
+    else
+        xinput enable "$name"
+        notify-send -u low "󰟸  Touchpad enabled"
+    fi
+    found=1
+done < <(xinput list --name-only 2>/dev/null)
+
+if [ "$found" = "0" ]; then
+    echo "No touchpad device found" >&2
+    exit 1
+fi
