@@ -44,8 +44,31 @@ except ValueError:
 
 PICKER_CLASS = "nw-omarchy-picker"
 MONO = "JetBrainsMono Nerd Font Mono"
-STATE = os.path.expanduser("~/.local/state/omarchy/current")
-THEMES_DIR = "/usr/share/omarchy/themes"
+
+
+def _state_dir():
+    """Omarchy 4 uses ~/.local/state/omarchy/current; Omarchy 3 used
+    ~/.config/omarchy/current. Prefer whichever exists."""
+    candidates = [
+        os.path.expanduser("~/.local/state/omarchy/current"),
+        os.path.expanduser("~/.config/omarchy/current"),
+    ]
+    for path in candidates:
+        if os.path.isdir(path):
+            return path
+    return candidates[0]
+
+
+def _themes_dir():
+    for path in ("/usr/share/omarchy/themes",
+                 os.path.expanduser("~/.local/share/omarchy/themes")):
+        if os.path.isdir(path):
+            return path
+    return "/usr/share/omarchy/themes"
+
+
+STATE = _state_dir()
+THEMES_DIR = _themes_dir()
 PREVIEWS_DIR = os.path.expanduser("~/.cache/omarchy/theme-selector/previews")
 IMG_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
@@ -447,7 +470,7 @@ class Picker(Gtk.Window):
             if name != self._current_theme():
                 env = dict(os.environ)
                 env.setdefault("OMARCHY_PATH",
-                               "/usr/share/omarchy"
+                               os.path.dirname(THEMES_DIR)
                                if os.path.isdir(THEMES_DIR) else "")
                 spawn_detached(["omarchy-theme-set", name], env=env)
         self._quit()

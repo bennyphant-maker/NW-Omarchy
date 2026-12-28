@@ -253,8 +253,10 @@ show_theme_menu() {
 }
 
 show_theme_menu_rofi() {
-    local current options choice theme
-    current=$(cat "$HOME/.local/state/omarchy/current/theme.name" 2>/dev/null || echo "")
+    local current options choice theme state_dir
+    state_dir="$HOME/.local/state/omarchy/current"
+    [ -d "$state_dir" ] || state_dir="$HOME/.config/omarchy/current"
+    current=$(cat "$state_dir/theme.name" 2>/dev/null || echo "")
     options=$(omarchy-theme-list 2>/dev/null | prefix_icon "󰸌")
     choice=$(menu "Theme" "$options" "" "󰸌  $current")
     [ -z "$choice" ] && { back_to show_style_menu; return; }
@@ -268,11 +270,12 @@ show_background_menu() {
 }
 
 show_background_menu_rofi() {
-    local theme_dir bgs choice bg
-    # Omarchy 4 keeps live state under ~/.local/state/omarchy/current — the
-    # old ~/.config/omarchy/current path is gone, which made the picker
-    # always say "No backgrounds in current theme". Same path nw-omarchy-bg-set uses.
-    theme_dir="$HOME/.local/state/omarchy/current/theme/backgrounds"
+    local theme_dir bgs choice bg state_dir
+    # Omarchy 4 keeps live state under ~/.local/state/omarchy/current; Omarchy 3
+    # used ~/.config/omarchy/current. Same lookup as nw-omarchy-bg-set.
+    state_dir="$HOME/.local/state/omarchy/current"
+    [ -d "$state_dir" ] || state_dir="$HOME/.config/omarchy/current"
+    theme_dir="$state_dir/theme/backgrounds"
     [ -d "$theme_dir" ] || { notify-send -u low "No backgrounds in current theme"; return; }
     bgs=$(ls "$theme_dir"/*.{jpg,png,jpeg,webp} 2>/dev/null | xargs -I{} basename {} | prefix_icon "")
     [ -z "$bgs" ] && { notify-send -u low "No backgrounds found"; return; }

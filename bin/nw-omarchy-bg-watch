@@ -1,24 +1,26 @@
 #!/usr/bin/env bash
 # Re-apply the desktop wallpaper whenever omarchy switches the active
 # theme's background. omarchy-theme-set ends by:
-#   1. Calling omarchy-theme-bg-next which updates the
-#      ~/.local/state/omarchy/current/background symlink to point at the
-#      next image in the active theme's backgrounds/ directory
+#   1. Calling omarchy-theme-bg-next which updates the current/background
+#      symlink to point at the next image in the active theme's backgrounds/
+#      directory
 #   2. Calling omarchy-theme-set-templates which rewrites the rendered
-#      theme files (also in ~/.local/state/omarchy/current/)
+#      theme files (also in current/)
 #   3. Calling omarchy-hook theme-set "$THEME_NAME" — exactly one
 #      script per event, reserved for the user's own GTK / Papirus
 #      logic, so we can't drop a hook there without clobbering theirs.
 #
-# We watch ~/.local/state/omarchy/current/ via inotify and re-`feh` the
-# background symlink whenever it (or theme.name) changes. Same pattern
-# used by nw-omarchy-dunst-watch.
+# We watch Omarchy's current/ dir (4: ~/.local/state/omarchy/current, 3:
+# ~/.config/omarchy/current) via inotify and re-`feh` the background symlink
+# whenever it (or theme.name) changes. Same pattern used by
+# nw-omarchy-dunst-watch.
 #
 # Autostarted from bspwmrc.
 
 set -e
 
 WATCH_DIR="$HOME/.local/state/omarchy/current"
+[ -d "$WATCH_DIR" ] || WATCH_DIR="$HOME/.config/omarchy/current"
 BG_LINK="$WATCH_DIR/background"
 [ -d "$WATCH_DIR" ] || exit 0
 

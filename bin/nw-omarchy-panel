@@ -47,17 +47,21 @@ def theme_colors():
         "muted": "#7a7a7a", "lighter_background": "#1a1a1a",
         "red": "#a4a4a4", "green": "#b6b6b6", "yellow": "#cecece",
     }
-    path = os.path.expanduser("~/.local/state/omarchy/current/theme/colors.toml")
-    try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                if "=" in line:
-                    k, v = line.split("=", 1)
-                    k, v = k.strip().strip('"'), v.strip().strip('"')
-                    if k in c and v.startswith("#"):
-                        c[k] = v
-    except OSError:
-        pass
+    for path in (
+        os.path.expanduser("~/.local/state/omarchy/current/theme/colors.toml"),
+        os.path.expanduser("~/.config/omarchy/current/theme/colors.toml"),
+    ):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    if "=" in line:
+                        k, v = line.split("=", 1)
+                        k, v = k.strip().strip('"'), v.strip().strip('"')
+                        if k in c and v.startswith("#"):
+                            c[k] = v
+            break
+        except OSError:
+            continue
     return c
 
 

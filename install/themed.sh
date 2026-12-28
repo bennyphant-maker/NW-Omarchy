@@ -6,7 +6,9 @@
 #   - On every `omarchy-theme-set <name>` (or omarchy-theme-refresh), the script
 #     omarchy-theme-set-templates reads the next theme's colors.toml and runs
 #     `sed` substitutions ({{ key }}, {{ key_strip }}, {{ key_rgb }}) over EVERY
-#     .tpl in that dir. Output lands in ~/.local/state/omarchy/current/theme/<name>.
+#     .tpl in that dir. Output lands in Omarchy's current theme dir (Omarchy 4:
+#     ~/.local/state/omarchy/current/theme/<name>; Omarchy 3:
+#     ~/.config/omarchy/current/theme/<name>).
 #   - Our bspwmrc / rofi / polybar configs source/include those rendered files,
 #     so they re-paint to match whatever theme omarchy is on, with no extra
 #     wiring on theme change.
@@ -24,6 +26,24 @@ set -euo pipefail
 
 THEMED_SRC="$NW_OMARCHY_PATH/default/themed"
 THEMED_DST="$HOME/.config/omarchy/themed"
+
+# Omarchy 4 stores live theme state under ~/.local/state/omarchy/current;
+# Omarchy 3 kept it under ~/.config/omarchy/current. Detect whichever the
+# running install uses so rendered files and the stable config symlink point
+# at the right place on either version.
+if [ -d "$HOME/.local/state/omarchy/current" ]; then
+    OMARCHY_CURRENT="$HOME/.local/state/omarchy/current"
+elif [ -d "$HOME/.config/omarchy/current" ]; then
+    OMARCHY_CURRENT="$HOME/.config/omarchy/current"
+elif [ -d "$HOME/.local/share/omarchy" ] && [ ! -d /usr/share/omarchy ]; then
+    OMARCHY_CURRENT="$HOME/.config/omarchy/current"
+else
+    OMARCHY_CURRENT="$HOME/.local/state/omarchy/current"
+fi
+
+# Stable path for static configs (polybar include-file, rofi @import) that
+# cannot do runtime fallback between the Omarchy 3 and 4 state locations.
+STABLE_CURRENT="$NW_OMARCHY_STATE/omarchy-current"
 
 [ -d "$THEMED_SRC" ] || { echo "themed: $THEMED_SRC missing" >&2; exit 1; }
 
@@ -43,6 +63,16 @@ run() {
         "$@"
     fi
 }
+
+# Point the stable include path at the active Omarchy state dir. polybar's
+# include-file and rofi's @import both read through this symlink.
+if [ -L "$STABLE_CURRENT" ] && [ "$(readlink "$STABLE_CURRENT")" = "$OMARCHY_CURRENT" ]; then
+    echo "  up-to-date: $STABLE_CURRENT"
+else
+    run mkdir -p "$NW_OMARCHY_STATE"
+    run ln -sfn "$OMARCHY_CURRENT" "$STABLE_CURRENT"
+fi
+run nw-omarchy-track record symlink "$STABLE_CURRENT"
 
 # Ensure the user-template dir exists and is tracked so uninstall can rmdir
 # if we created it.
@@ -79,8 +109,8 @@ for src in "$THEMED_SRC"/*.tpl; do
 done
 shopt -u nullglob
 
-# Trigger an immediate render so the rendered files exist in
-# ~/.local/state/omarchy/current/theme/ before bspwm tries to source/import them.
+# Trigger an immediate render so the rendered files exist in the active
+# Omarchy current/theme/ directory before bspwm tries to source/import them.
 # omarchy-theme-set resolves themes via $OMARCHY_PATH/themes, but that
 # variable only exists inside Omarchy session environments — not in the
 # non-interactive shells this installer often runs from (e.g. over SSH).
@@ -95,7 +125,7 @@ if [ -z "${OMARCHY_PATH:-}" ]; then
 fi
 # omarchy-theme-refresh = re-run omarchy-theme-set for the current theme.
 if command -v omarchy-theme-refresh >/dev/null; then
-    if [ -f "$HOME/.local/state/omarchy/current/theme.name" ]; then
+    if [ -f "$OMARCHY_CURRENT/theme.name" ]; then
         echo "==> rendering templates against current theme"
         run omarchy-theme-refresh
     else
@@ -114,7 +144,7 @@ fi
 # dir and signalling dunst.
 DUNST_DIR="$HOME/.config/dunst"
 DUNST_LINK="$DUNST_DIR/dunstrc"
-DUNST_TARGET="$HOME/.local/state/omarchy/current/theme/dunstrc"
+DUNST_TARGET="$OMARCHY_CURRENT/theme/dunstrc"
 
 if [ ! -d "$DUNST_DIR" ]; then
     run mkdir -p "$DUNST_DIR"
