@@ -47,14 +47,6 @@ STABLE_CURRENT="$NW_OMARCHY_STATE/omarchy-current"
 
 [ -d "$THEMED_SRC" ] || { echo "themed: $THEMED_SRC missing" >&2; exit 1; }
 
-# omarchy must be installed for this to mean anything. Preflight already
-# checks ~/.local/share/omarchy, but ~/.config/omarchy is created lazily.
-if [ ! -d "$HOME/.config/omarchy" ]; then
-    echo "themed: ~/.config/omarchy doesn't exist — skipping theme integration."
-    echo "        (install omarchy and re-run, or this step does nothing.)"
-    exit 0
-fi
-
 run() {
     if [ "$DRY_RUN" = "1" ]; then
         printf '[dry] '; printf '%q ' "$@"; printf '\n'
@@ -65,7 +57,9 @@ run() {
 }
 
 # Point the stable include path at the active Omarchy state dir. polybar's
-# include-file and rofi's @import both read through this symlink.
+# include-file and rofi's @import both read through this symlink. Do this
+# before the ~/.config/omarchy check below: that dir is created lazily, and
+# the static configs need the symlink even if user templates don't exist yet.
 if [ -L "$STABLE_CURRENT" ] && [ "$(readlink "$STABLE_CURRENT")" = "$OMARCHY_CURRENT" ]; then
     echo "  up-to-date: $STABLE_CURRENT"
 else
@@ -73,6 +67,14 @@ else
     run ln -sfn "$OMARCHY_CURRENT" "$STABLE_CURRENT"
 fi
 run nw-omarchy-track record symlink "$STABLE_CURRENT"
+
+# omarchy must be installed for this to mean anything. Preflight already
+# checks ~/.local/share/omarchy, but ~/.config/omarchy is created lazily.
+if [ ! -d "$HOME/.config/omarchy" ]; then
+    echo "themed: ~/.config/omarchy doesn't exist — skipping user template symlinks."
+    echo "        (install omarchy and re-run, or this step does nothing else.)"
+    exit 0
+fi
 
 # Ensure the user-template dir exists and is tracked so uninstall can rmdir
 # if we created it.
