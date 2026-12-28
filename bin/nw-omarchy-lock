@@ -41,7 +41,17 @@ lock_args=(-n --clock
 # Wordmark centred at 38% height, so i3lock's centred clock lands ~40px
 # under it — where the greeter puts its unlock field.
 img=""
-if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/omarchy/logo.svg ]; then
+logo=""
+for cand in /usr/share/omarchy/logo.svg "$HOME/.local/share/omarchy/logo.svg"; do
+    [ -f "$cand" ] && { logo="$cand"; break; }
+done
+lock_tmp=""
+cleanup() {
+    [ -n "$lock_tmp" ] && rm -rf -- "$lock_tmp"
+}
+trap cleanup EXIT
+
+if command -v rsvg-convert >/dev/null 2>&1 && [ -n "$logo" ]; then
     if command -v xdpyinfo >/dev/null 2>&1; then
         dims=$(xdpyinfo | awk '/dimensions/{print $2; exit}')
     else
@@ -56,16 +66,20 @@ if command -v rsvg-convert >/dev/null 2>&1 && [ -f /usr/share/omarchy/logo.svg ]
     [ -z "$CONV" ] && command -v convert >/dev/null 2>&1 && CONV=convert
     # logo.svg is untinted (Quickshell colours it at render time), so
     # recolour the wordmark to the theme accent before compositing.
-    if [ -n "$CONV" ] &&
-       rsvg-convert -w "$LW" /usr/share/omarchy/logo.svg > /tmp/nw-lock-logo.png 2>/dev/null &&
-       "$CONV" /tmp/nw-lock-logo.png -background none -fill "$accent" \
-           -colorize 100 /tmp/nw-lock-logo-tinted.png 2>/dev/null &&
-       "$CONV" -size "${W}x${H}" xc:"${bg}" /tmp/nw-lock-logo-tinted.png \
-           -gravity North -geometry "+0+${ytop}" -composite \
-           /tmp/nw-lock-bg.png 2>/dev/null; then
-        img=/tmp/nw-lock-bg.png
+    if [ -n "$CONV" ] && lock_tmp=$(mktemp -d "${TMPDIR:-/tmp}/nw-lock.XXXXXX"); then
+        chmod 700 "$lock_tmp"
+        if rsvg-convert -w "$LW" "$logo" > "$lock_tmp/logo.png" 2>/dev/null &&
+           "$CONV" "$lock_tmp/logo.png" -background none -fill "$accent" \
+               -colorize 100 "$lock_tmp/logo-tinted.png" 2>/dev/null &&
+           "$CONV" -size "${W}x${H}" xc:"${bg}" "$lock_tmp/logo-tinted.png" \
+               -gravity North -geometry "+0+${ytop}" -composite \
+               "$lock_tmp/bg.png" 2>/dev/null; then
+            img="$lock_tmp/bg.png"
+        fi
     fi
 fi
 [ -n "$img" ] && lock_args+=(--image "$img")
 
-exec i3lock "${lock_args[@]}"
+# Do not `exec`: the EXIT trap must run after i3lock exits to remove the
+# private temp dir holding the generated background image.
+i3lock "${lock_args[@]}"

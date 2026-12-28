@@ -19,6 +19,45 @@ list_networks() {
         }'
 }
 
+# Connect to a password-protected SSID without exposing the passphrase in
+# nmcli's argv (/proc/<pid>/cmdline is world-readable). Use omarchy's helper
+# when available (Omarchy 4); fall back to setting wifi-sec.psk through the
+# `nmcli connection edit` stdin script so the secret stays off the CLI.
+connect_secured() {
+    local ssid="$1" pw="$2" sec="$3"
+
+    if command -v omarchy-network-wifi >/dev/null 2>&1; then
+        printf '%s\n' "$pw" |
+            omarchy-network-wifi connect "$ssid" --password-stdin >/dev/null 2>&1
+        return $?
+    fi
+
+    local key_mgmt=wpa-psk
+    case "$sec" in
+        *SAE*|*WPA3*)
+            case "$sec" in
+                *WPA1*|*WPA2*) ;;
+                *) key_mgmt=sae ;;
+            esac
+            ;;
+    esac
+
+    local uuid
+    uuid=$(nmcli -g connection.uuid connection show "$ssid" 2>/dev/null | head -n 1 || true)
+    if [ -z "$uuid" ]; then
+        uuid=$(cat /proc/sys/kernel/random/uuid)
+        nmcli connection add type wifi con-name "$ssid" ssid "$ssid" \
+            connection.uuid "$uuid" connection.autoconnect no \
+            wifi-sec.key-mgmt "$key_mgmt" >/dev/null 2>&1 || return 1
+    fi
+
+    printf 'set wifi-sec.psk %s\nsave\nquit\n' "$pw" |
+        nmcli connection edit uuid "$uuid" >/dev/null 2>&1 || return 1
+    nmcli --wait 28 connection up uuid "$uuid" >/dev/null 2>&1 || return 1
+    nmcli connection modify uuid "$uuid" connection.autoconnect yes >/dev/null 2>&1 || true
+    return 0
+}
+
 choice=$(list_networks | rofi -dmenu -i -p "wifi" "${MOUSE[@]}")
 [ -z "$choice" ] && exit 0
 
@@ -29,7 +68,7 @@ sec=$(nmcli -t -f SSID,SECURITY device wifi list 2>/dev/null |
 if [ -n "$sec" ]; then
     pw=$(rofi -dmenu -password -p "$ssid" "${MOUSE[@]}")
     [ -z "$pw" ] && exit 0
-    nmcli device wifi connect "$ssid" password "$pw" >/dev/null 2>&1 ||
+    connect_secured "$ssid" "$pw" "$sec" ||
         exec nw-omarchy-launch-floating-terminal nmtui
 else
     nmcli device wifi connect "$ssid" >/dev/null 2>&1 ||

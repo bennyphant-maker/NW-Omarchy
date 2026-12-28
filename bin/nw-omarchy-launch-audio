@@ -23,7 +23,7 @@ choice=$(printf '%s\n' \
 case "$choice" in
     *"+10%"*)   pactl set-sink-volume "$sink" +10% ;;
     *"-10%"*)   pactl set-sink-volume "$sink" -10% ;;
-    *"[Tt]oggle mute"*) pactl set-sink-mute "$sink" toggle ;;
+    *[Tt]oggle\ mute*) pactl set-sink-mute "$sink" toggle ;;
     *" 0%"*)    pactl set-sink-volume "$sink" 0% ;;
     *" 50%"*)   pactl set-sink-volume "$sink" 50% ;;
     *" 100%"*)  pactl set-sink-volume "$sink" 100% ;;

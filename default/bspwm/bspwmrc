@@ -85,10 +85,14 @@ bspc config swallow_first_click     false
 # Colors: static fallbacks first (Hyprland cyan), then overridden by the
 # omarchy current-theme palette if our theme template has been rendered.
 # Render path: ~/.config/omarchy/themed/bspwm-colors.conf.tpl  →  current/theme/.
+# Omarchy 4 keeps current state under ~/.local/state/omarchy/current; Omarchy 3
+# used ~/.config/omarchy/current. Prefer whichever exists.
 bspc config focused_border_color    "#33ccff"
 bspc config normal_border_color     "#595959"
 bspc config presel_feedback_color   "#33ccff"
-NW_THEME_BSPWM="$HOME/.local/state/omarchy/current/theme/bspwm-colors.conf"
+NW_OMARCHY_CURRENT="$HOME/.local/state/omarchy/current"
+[ -d "$NW_OMARCHY_CURRENT" ] || NW_OMARCHY_CURRENT="$HOME/.config/omarchy/current"
+NW_THEME_BSPWM="$NW_OMARCHY_CURRENT/theme/bspwm-colors.conf"
 [ -f "$NW_THEME_BSPWM" ] && . "$NW_THEME_BSPWM"
 
 #─── window rules (parity with omarchy floating apps) ────────────────
@@ -122,7 +126,7 @@ pkill -f /usr/bin/clipmenud >/dev/null 2>&1; sleep 0.05
 export CM_LAUNCHER=rofi
 
 # wallpaper — prefer omarchy's active theme background, then fall back.
-NW_BG="$HOME/.local/state/omarchy/current/background"
+NW_BG="$NW_OMARCHY_CURRENT/background"
 if [ -e "$NW_BG" ]; then
     feh --no-fehbg --bg-fill "$NW_BG" &
 else
@@ -198,8 +202,8 @@ if command -v ydotoold >/dev/null 2>&1; then
 fi
 
 # Dunst theme-watcher: signals dunst to restart whenever omarchy-theme-set
-# rewrites ~/.local/state/omarchy/current/theme.name. Lets notifications repaint
-# on theme change without touching the user's omarchy theme-set hook.
+# rewrites Omarchy's current/theme.name. Lets notifications repaint on theme
+# change without touching the user's omarchy theme-set hook.
 pkill -f nw-omarchy-dunst-watch >/dev/null 2>&1 || true
 if command -v nw-omarchy-dunst-watch >/dev/null 2>&1; then
     nw-omarchy-dunst-watch >/dev/null 2>&1 &
@@ -237,13 +241,8 @@ pasystray               >/dev/null 2>&1 &
 # empty desktop and xbindkeys has no plain double-click syntax, so a tiny
 # X11 listener (src/nw-omarchy-desktop-dclick.c) watches ButtonPress on
 # bspwm's per-output desktop window (selecting root gets BadAccess on this
-# server). Built on first boot if the binary is missing.
+# server). Built at install time by install/dclick.sh.
 DCLICK="$HOME/.local/share/nw-omarchy/bin/nw-omarchy-desktop-dclick"
-if [ ! -x "$DCLICK" ] && command -v cc >/dev/null 2>&1; then
-    cc -O2 -o "$DCLICK" \
-       "$HOME/.local/share/nw-omarchy/src/nw-omarchy-desktop-dclick.c" \
-       -lX11 >/dev/null 2>&1 || true
-fi
 [ -x "$DCLICK" ] && \
     "$DCLICK" "$HOME/.local/share/nw-omarchy/bin/nw-omarchy-menu Background" \
         >/dev/null 2>&1 &
@@ -251,13 +250,3 @@ fi
 # Bottom app dock (Omarchy 4 parity). plank lives in extra; this line is a
 # no-op until it is installed (sudo pacman -S plank).
 command -v plank >/dev/null 2>&1 && plank >/dev/null 2>&1 &
-
-# Accountable2You (snap) — a bare bspwm session runs no XDG-autostart
-# runner, and the snap's .desktop autostart only fires on full DEs, so
-# start it here. Guarded: no-op until the snap is installed
-# (yay -S snapd && sudo snap install accountable2you). Uses the absolute
-# path because /var/lib/snapd/snap/bin is only on PATH in login shells,
-# and bspwmrc is sourced from xinit, not a login shell.
-if [ -x /var/lib/snapd/snap/bin/accountable2you ]; then
-    /var/lib/snapd/snap/bin/accountable2you Restart >/dev/null 2>&1 &
-fi

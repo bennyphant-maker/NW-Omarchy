@@ -65,7 +65,7 @@ the binds. Terminal windows get ctrl+shift+c/v (omarchy parity).
 sudo is needed. A root-started daemon would put its socket at
 `/tmp/.ydotool_socket` (root:root 0600) while the client looks in
 `$XDG_RUNTIME_DIR/.ydotool_socket`, so user-start is the only layout that
-works here. Install once with `yay -S ydotool`.
+works here. `ydotool` is part of the regular package list, so `install.sh --apply` installs it.
 
 **Why the helper releases super first:** sxhkd fires the chord while you
 are often still holding super. X computes modifier state server-side, so a
