@@ -1,3 +1,6 @@
 # Per-machine Claude Code permission cache; not for sharing.
 .claude/settings.local.json
 __pycache__/
+
+# Built at install time from src/nw-omarchy-desktop-dclick.c
+bin/nw-omarchy-desktop-dclick

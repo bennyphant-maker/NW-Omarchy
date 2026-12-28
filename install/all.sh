@@ -19,6 +19,7 @@ step packages
 step session
 step sddm-picker
 step config
+step dclick
 step themed
 step gestures
 step alacritty

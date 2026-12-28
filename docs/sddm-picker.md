@@ -36,6 +36,15 @@ the omarchy theme so we inherit `logo.svg`, then our `Main.qml` /
 `metadata.desktop` overlaid). The switch happens via a single override at
 `/etc/sddm.conf.d/zz-nw-omarchy.conf` containing `[Theme] Current=nw-omarchy`.
 
+### Which greeter flavor is detected?
+
+The install step checks which login manager systemd actually has active (then
+enabled): greetd wins over SDDM, and only falls back to inspecting the
+greetd/SDDM binaries and config files when systemd reports neither. That
+matters when upgrading an Omarchy 3 machine: leftover `/usr/share/sddm/themes/omarchy`
+files or an unused `sddm` package must not outrank the greetd session Omarchy 4
+is running, which would install the SDDM theme instead of `nw-omarchy-use-session`.
+
 ### Why the `zz-` prefix matters
 
 SDDM merges every `*.conf` in `/etc/sddm.conf.d/` in **lexical order, last

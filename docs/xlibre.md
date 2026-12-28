@@ -38,8 +38,8 @@ which is incompatible with the arch xorg-server's ABIs. That's why the swap must
 
 XLibre is the last step of the regular install pipeline (`install/xlibre.sh`, run by `install/all.sh`). The same `./install.sh --apply` that lays down the bspwm session also handles the X server swap. Pipeline:
 
-1. Trust XLibre signing key `73580DE2EDDFA6D6` (skip if trusted)
-2. Append `[xlibre]` repo to `/etc/pacman.conf` (skip if present)
+1. Trust the XLibre signing key `0C92313001CFCA27627B9098B97F7C613F359424` (skip if trusted)
+2. Append the `[xlibre-stable]` repo (`https://packages.xlibre.net/arch/stable/$arch`) to `/etc/pacman.conf` (skip if present). An old `[xlibre]` entry pointing at the retired `x11libre.net` mirror is backed up and repointed in place, since that mirror was shut down on 2026-08-12 and a dead repo fails every `pacman -Sy`
 3. `pacman -Sy`
 4. Compute the install set from installed `xorg-*` / `xf86-*` packages — or, if no `xorg-server` is present (a Wayland-only omarchy), install XLibre fresh so the bspwm session has an X server at all
 5. Validate every computed target against the synced repo, dropping any with no build (one missing target aborts the *whole* `pacman -S`, which would leave xorg-server in place)
@@ -57,10 +57,10 @@ Manual until the migrate tool grows up post-1.0:
 sudo pacman -S xorg-server xorg-server-common xf86-input-libinput
 ```
 
-Pacman prompts "Remove xlibre-xserver? [y/N]" to resolve the conflict — answer **y** (the command above is interactive, so it waits for you). The `[xlibre]` repo entry and signing key are left in place — remove manually if desired:
+Pacman prompts "Remove xlibre-xserver? [y/N]" to resolve the conflict — answer **y** (the command above is interactive, so it waits for you). The `[xlibre-stable]` repo entry and signing key are left in place — remove manually if desired:
 ```bash
-sudo sed -i '/^\[xlibre\]/,/^$/d' /etc/pacman.conf
-sudo pacman-key --delete 73580DE2EDDFA6D6
+sudo sed -i '/^\[xlibre-stable\]/,/^$/d' /etc/pacman.conf
+sudo pacman-key --delete 0C92313001CFCA27627B9098B97F7C613F359424
 ```
 
 ## Risk and rollback plan
@@ -78,3 +78,7 @@ If the X session refuses to start after reboot:
 Earlier the XLibre swap was gated behind a separate `nw-omarchy-xlibre-migrate --apply` step on the theory that replacing the X server was risky enough to warrant an explicit confirmation. Pre-1.0 we've inverted that: the project's stated target is "omarchy on XLibre", `install.sh --apply` should deliver that target state in one shot, and the migrate script is empty until we have real upgrade deltas to express. Post-1.0 we'll revisit the safety story with proper pre/post hooks and an opt-out flag.
 
 The pipeline still runs xlibre as the **last** install step, after every other config is in place — so a failure during the swap doesn't leave the bspwm session half-set-up. And it's still idempotent: a system already on XLibre short-circuits with `xlibre: already on XLibre — nothing to do.`
+
+### Repo moved from `x11libre.net`
+
+The old `x11libre.net` mirror was shut down on 2026-08-12. The installer now uses the project's `[xlibre-stable]` repo at `https://packages.xlibre.net/arch/stable/$arch` with signing key `0C92313001CFCA27627B9098B97F7C613F359424`. On systems that already have a dead `[xlibre]` section in `/etc/pacman.conf`, it backs up the file, repoints the URL and section name in place, then refreshes pacman's databases.

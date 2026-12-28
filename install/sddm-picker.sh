@@ -36,10 +36,30 @@ run() {
 SDDM_THEME="/usr/share/sddm/themes/omarchy"
 GREETD_CFG="/etc/greetd/config.toml"
 
-if [ -d "$SDDM_THEME" ] || command -v sddm >/dev/null 2>&1; then
+# Ask systemd which login manager is actually active/enabled first. A stale
+# SDDM theme or binary left over from Omarchy 3 must not outrank the greetd
+# that Omarchy 4 is actually running.
+svc_active() {
+    command -v systemctl >/dev/null 2>&1 && \
+        systemctl is-active --quiet "$1" 2>/dev/null
+}
+svc_enabled() {
+    command -v systemctl >/dev/null 2>&1 && \
+        systemctl is-enabled --quiet "$1" 2>/dev/null
+}
+
+if svc_active greetd; then
+    FLAVOR=greetd
+elif svc_active sddm; then
+    FLAVOR=sddm
+elif svc_enabled greetd; then
+    FLAVOR=greetd
+elif svc_enabled sddm; then
     FLAVOR=sddm
 elif [ -f "$GREETD_CFG" ] || command -v greetd >/dev/null 2>&1; then
     FLAVOR=greetd
+elif [ -d "$SDDM_THEME" ] || command -v sddm >/dev/null 2>&1; then
+    FLAVOR=sddm
 else
     echo "sddm-picker: neither SDDM nor greetd found — cannot install a session picker" >&2
     exit 1

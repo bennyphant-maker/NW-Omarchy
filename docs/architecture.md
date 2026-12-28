@@ -28,10 +28,11 @@ This is the same pattern Omarchy uses for hypr/bash. The shims are the only file
 3. **session.sh** — ensure `/usr/share/xsessions/` exists, then install `/usr/share/xsessions/nw-bspwm.desktop` (with backup if one already exists at that path).
 4. **sddm-picker.sh** — install the `nw-omarchy` SDDM theme and `zz-nw-omarchy.conf` override.
 5. **config.sh** — write the user-side shim files in `~/.config`. Each shim recorded in the manifest as `file` with backup if displaced.
-6. **themed.sh** — wire nw-omarchy templates into Omarchy's theme refresh flow.
-7. **gestures.sh** — configure libinput gestures for the X11 session.
-8. **alacritty.sh** — import the nw-omarchy terminal keybindings.
-9. **xlibre.sh** — add the official `[xlibre]` binary repo and install or swap to XLibre last.
+6. **dclick.sh** — compile `nw-omarchy-desktop-dclick` from `src/` for the host architecture (rebuilt when the source changes, tracked as `file`).
+7. **themed.sh** — wire nw-omarchy templates into Omarchy's theme refresh flow, detect the Omarchy 3 (`~/.config/omarchy/current`) or 4 (`~/.local/state/omarchy/current`) state dir, and point the stable `~/.local/state/nw-omarchy/omarchy-current` symlink at it.
+8. **gestures.sh** — configure libinput gestures for the X11 session.
+9. **alacritty.sh** — import the nw-omarchy terminal keybindings.
+10. **xlibre.sh** — add the official `[xlibre-stable]` binary repo and install or swap to XLibre last.
 
 Every step honours `$DRY_RUN`. With `DRY_RUN=1` (the default), commands are printed with a `[dry]` prefix and never run.
 
