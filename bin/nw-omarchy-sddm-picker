@@ -19,6 +19,8 @@ export PATH="$NW_OMARCHY_PATH/bin:$PATH"
 OUR_THEME_DIR="/usr/share/sddm/themes/nw-omarchy"
 OUR_CONF="/etc/sddm.conf.d/zz-nw-omarchy.conf"          # sorts last → wins the [Theme] merge
 STALE_CONF="/etc/sddm.conf.d/20-nw-omarchy.conf"        # pre-fix name from older installs
+GREETD_CFG="/etc/greetd/config.toml"
+USE_SESSION_LINK="/usr/local/bin/nw-omarchy-use-session"
 
 usage() {
     cat >&2 <<EOF
@@ -62,6 +64,30 @@ run() {
     fi
 }
 
+# Detect which login manager this system actually runs (greetd on Omarchy 4,
+# SDDM on Omarchy 3) so status/disable talk about the right integration.
+svc_active() {
+    command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$1" 2>/dev/null
+}
+svc_enabled() {
+    command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet "$1" 2>/dev/null
+}
+if svc_active greetd; then
+    FLAVOR=greetd
+elif svc_active sddm; then
+    FLAVOR=sddm
+elif svc_enabled greetd; then
+    FLAVOR=greetd
+elif svc_enabled sddm; then
+    FLAVOR=sddm
+elif [ -f "$GREETD_CFG" ] || command -v greetd >/dev/null 2>&1; then
+    FLAVOR=greetd
+elif [ -d /usr/share/sddm/themes/omarchy ] || command -v sddm >/dev/null 2>&1; then
+    FLAVOR=sddm
+else
+    FLAVOR=none
+fi
+
 case "$ACTION" in
     enable)
         if [ "$DRY_RUN" = "0" ]; then
@@ -74,25 +100,70 @@ case "$ACTION" in
         if [ "$DRY_RUN" = "0" ]; then
             sudo -v || { echo "sudo authentication failed — aborting." >&2; exit 1; }
         fi
-        if [ -e "$OUR_CONF" ]; then
-            run sudo rm -f "$OUR_CONF"
+        if [ "$FLAVOR" = greetd ]; then
+            if [ -L "$USE_SESSION_LINK" ]; then
+                run sudo rm -f "$USE_SESSION_LINK"
+            elif [ -e "$USE_SESSION_LINK" ]; then
+                echo "  leaving non-symlink $USE_SESSION_LINK in place"
+            else
+                echo "  not present: $USE_SESSION_LINK"
+            fi
+            echo
+            echo "greetd session helper removed. Current autologin target was not changed;"
+            echo "switch it back to Hyprland with: sudo nw-omarchy-use-session hyprland"
         else
-            echo "  not present: $OUR_CONF"
+            if [ -e "$OUR_CONF" ]; then
+                run sudo rm -f "$OUR_CONF"
+            else
+                echo "  not present: $OUR_CONF"
+            fi
+            if [ -e "$STALE_CONF" ]; then
+                run sudo rm -f "$STALE_CONF"
+            fi
+            if [ -d "$OUR_THEME_DIR" ]; then
+                run sudo rm -rf "$OUR_THEME_DIR"
+            else
+                echo "  not present: $OUR_THEME_DIR"
+            fi
+            echo
+            echo "sddm-picker: disabled. Restart SDDM to pick up the change:"
+            echo "             sudo systemctl restart sddm   (kills the running X session)"
         fi
-        if [ -e "$STALE_CONF" ]; then
-            run sudo rm -f "$STALE_CONF"
-        fi
-        if [ -d "$OUR_THEME_DIR" ]; then
-            run sudo rm -rf "$OUR_THEME_DIR"
-        else
-            echo "  not present: $OUR_THEME_DIR"
-        fi
-        echo
-        echo "sddm-picker: disabled. Restart SDDM to pick up the change:"
-        echo "             sudo systemctl restart sddm   (kills the running X session)"
         ;;
 
     status)
+        if [ "$FLAVOR" = greetd ]; then
+            echo "── login manager ────────────────────────────────────────"
+            echo "  greetd (Omarchy 4.x) — session picker is the autologin CLI"
+            if [ -L "$USE_SESSION_LINK" ]; then
+                echo "  $USE_SESSION_LINK -> $(readlink "$USE_SESSION_LINK")"
+            elif [ -e "$USE_SESSION_LINK" ]; then
+                echo "  $USE_SESSION_LINK exists (not our symlink)"
+            else
+                echo "  $USE_SESSION_LINK (not installed)"
+            fi
+            echo
+            echo "── greetd autologin ($GREETD_CFG) ───────────────────────"
+            if [ -f "$GREETD_CFG" ]; then
+                awk '
+                    /^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[initial_session\][[:space:]]*$/); next }
+                    s && /^[[:space:]]*(command|user)[[:space:]]*=/ { print "  " $0 }
+                ' "$GREETD_CFG"
+                if ! awk '
+                    /^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[initial_session\][[:space:]]*$/); next }
+                    s && /^[[:space:]]*command[[:space:]]*=/ { f=1 } END { exit !f }
+                ' "$GREETD_CFG"; then
+                    echo "  (no [initial_session] command configured)"
+                fi
+            else
+                echo "  $GREETD_CFG not found"
+            fi
+            echo
+            echo "Switch with: sudo nw-omarchy-use-session bspwm|hyprland"
+            echo "             nw-omarchy-use-session status"
+            exit 0
+        fi
+
         echo "── theme files ──────────────────────────────────────────"
         if [ -d "$OUR_THEME_DIR" ]; then
             echo "  $OUR_THEME_DIR/  (installed)"

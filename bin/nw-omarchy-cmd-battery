@@ -8,13 +8,22 @@
 # Emits icon + percentage with state-appropriate inline polybar color
 # tags (%{F#hex}…%{F-}) pulled from the rendered omarchy theme palette.
 
-bat=/sys/class/power_supply/BAT0
-ac=/sys/class/power_supply/AC
+bat=""
+ac=""
+for d in /sys/class/power_supply/*; do
+    [ -r "$d/type" ] || continue
+    type=$(cat "$d/type" 2>/dev/null || true)
+    if [ -z "$bat" ] && [ "$type" = "Battery" ]; then bat="$d"; fi
+    if [ -z "$ac" ] && [ "$type" = "Mains" ]; then ac="$d"; fi
+done
+[ -n "$bat" ] || bat=/sys/class/power_supply/BAT0
 [ -d "$bat" ] || exit 0
+[ -z "$ac" ] && [ -d /sys/class/power_supply/AC ] && ac=/sys/class/power_supply/AC
 
 cap=$(cat "$bat/capacity" 2>/dev/null || echo 0)
 status=$(cat "$bat/status" 2>/dev/null || echo "Unknown")
-ac_online=$(cat "$ac/online" 2>/dev/null || echo 0)
+ac_online=0
+[ -n "$ac" ] && ac_online=$(cat "$ac/online" 2>/dev/null || echo 0)
 
 # Omarchy renders the theme palette into ~/.local/state (older releases put
 # it under ~/.config); accept either, and never die on a missing file —

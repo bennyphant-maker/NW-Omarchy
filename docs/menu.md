@@ -34,9 +34,9 @@ The top bar exposes the same menu surface omarchy's waybar does. Click actions o
 |---|---|---|
 | Omarchy logo (leftmost) | `nw-omarchy-menu`              | `nw-omarchy-menu System`     |
 | Date (centre)           | `nw-omarchy-menu Update`       | —                            |
-| Audio                   | `nw-omarchy-launch-audio` (wiremix TUI) | `pavucontrol` (GUI mixer)   |
-| Bluetooth               | `nw-omarchy-launch-bluetooth` (bluetui TUI) | `blueman-manager` (GUI) |
-| Wifi                    | `nw-omarchy-launch-wifi` (impala TUI) | `nm-connection-editor` (GUI) |
+| Audio                   | `nw-omarchy-launch-audio` (rofi + pactl volume/mute picker) | `pavucontrol` (GUI mixer)   |
+| Bluetooth               | `nw-omarchy-launch-bluetooth` (rofi + bluetoothctl adapter/device picker) | `blueman-manager` (GUI) |
+| Wifi                    | `nw-omarchy-launch-wifi` (nmcli + rofi picker) | `nm-connection-editor` (GUI) |
 | Battery                 | `nw-omarchy-menu Setup` (Power Profile lives there) | — |
 
 Audio also gets `scroll-up`/`scroll-down` for ±5% volume and `click-middle` for mute toggle (parity with omarchy waybar's pulseaudio module).
@@ -51,9 +51,9 @@ format-volume = %{A1:nw-omarchy-launch-audio:}<ramp-volume>  <label-volume>%{A}
 
 `%{A1:cmd:}…%{A}` wraps the rendered output in a clickable region that always overrides defaults. Single-button stacking works reliably; nesting three (`%{A1}%{A2}%{A3}`) seems to be miss-parsed in 3.7.x, so we pair the action-tag left-click with module-level `click-right` / `click-middle` for the secondary buttons.
 
-### Setup TUIs open as floating windows
+### Setup pickers and TUIs
 
-The TUIs `nw-omarchy-launch-{audio,wifi,bluetooth,about}` open via alacritty with a class like `org.nw-omarchy.wiremix`. `bspwmrc` declares `bspc rule -a` entries for each of those classes (`state=floating center=on rectangle=900x600`), matching the floating-overlay UX omarchy gets in Hyprland.
+`nw-omarchy-launch-{audio,wifi,bluetooth}` are rofi-driven pickers backed by `pactl` / `nmcli` / `bluetoothctl` — they have no window to float. Terminal-based helpers (`nw-omarchy-launch-tui`, `nw-omarchy-launch-about`) open via alacritty with WM_CLASS `org.nw-omarchy.<basename>` (About uses `org.nw-omarchy.fastfetch`), and `nw-omarchy-launch-floating-terminal` uses one-shot `org.nw-omarchy.present`. `bspwmrc` declares matching `bspc rule -a` floating rules (`state=floating center=on rectangle=900x600`) for those classes and the legacy `wiremix`/`impala`/`bluetui` names.
 
 The omarchy-logo glyph at U+E900 lives in `~/.local/share/fonts/omarchy.ttf` (shipped by omarchy). Polybar references it via `font-3 = omarchy:size=14;3` in `[bar/main]`, and the `[module/omarchy]` block uses `label-font = 4` (1-based) to render the glyph in that font.
 
@@ -79,17 +79,18 @@ swayosd / wf-recorder / hyprpicker:
 | `nw-omarchy-toggle-gaps`          | bspc desktop window_gap toggle |
 | `nw-omarchy-toggle-layout`        | `bspc desktop -l next` |
 | `nw-omarchy-toggle-touchpad`      | `xinput {disable,enable}` per touchpad |
-| `nw-omarchy-toggle-nightlight`    | redshift on/off |
-| `nw-omarchy-toggle-idle`          | xss-lock daemon on/off |
+| `nw-omarchy-toggle-nightlight`    | persistent redshift daemon on/off (4000K) |
+| `nw-omarchy-toggle-idle`          | xss-lock daemon on/off; off state persists across bspwmrc reloads |
 | `nw-omarchy-cycle-scaling`        | xrandr --scale 1.0/1.25/1.5/2.0 cycle |
 | `nw-omarchy-monitor-internal`     | xrandr --output INTERNAL --auto/--off |
 | `nw-omarchy-cmd-screenrecord`     | ffmpeg x11grab + pulse + v4l2 (flag-compat with omarchy's) |
 | `nw-omarchy-bg-set`               | feh + update omarchy current/background symlink |
-| `nw-omarchy-launch-floating-terminal` | bspc one-shot floating rule + alacritty |
+| `nw-omarchy-launch-floating-terminal` | bspc one-shot floating rule for `org.nw-omarchy.present` + alacritty |
+| `nw-omarchy-launch-about`         | fastfetch in a floating TUI |
 | `nw-omarchy-launch-or-focus-tui`  | wmctrl-based TUI focus-or-launch |
-| `nw-omarchy-launch-audio`         | wiremix in TUI |
-| `nw-omarchy-launch-wifi`          | impala in TUI |
-| `nw-omarchy-launch-bluetooth`     | bluetui in TUI |
+| `nw-omarchy-launch-audio`         | rofi + pactl volume/mute picker |
+| `nw-omarchy-launch-wifi`          | nmcli-backed rofi Wi-Fi picker (password prompt, secret off argv) |
+| `nw-omarchy-launch-bluetooth`     | rofi + bluetoothctl adapter/device picker |
 | `nw-omarchy-launch-about`         | fastfetch in TUI |
 | `nw-omarchy-restart-{bspwm,sxhkd,picom,polybar,dunst}` | restart-app cousins |
 | `nw-omarchy-refresh-{bspwm,sxhkd,picom,polybar,rofi}`  | re-deploy the user shim from our default and restart |

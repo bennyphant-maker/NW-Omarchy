@@ -11,6 +11,15 @@ if pgrep -x redshift >/dev/null 2>&1; then
     pkill -x redshift
     notify-send -u low "   Daylight screen temperature"
 else
-    setsid redshift -O 4000 -P >/dev/null 2>&1 &
-    notify-send -u low "  Nightlight screen temperature"
+    # Run redshift as a persistent daemon (not one-shot -O, which exits
+    # immediately and can never be toggled off). Day and night both 4000K so
+    # the toggle always applies the same warm temperature regardless of clock.
+    setsid redshift -l 0:0 -t 4000:4000 -r >/dev/null 2>&1 &
+    sleep 0.2
+    if pgrep -x redshift >/dev/null 2>&1; then
+        notify-send -u low "  Nightlight screen temperature"
+    else
+        notify-send -u low "  Nightlight failed to start (redshift)"
+        exit 1
+    fi
 fi

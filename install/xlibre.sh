@@ -57,60 +57,113 @@ if echo "$gpu" | grep -qi nvidia; then
     fi
 fi
 
-# ── already-migrated short-circuit ───────────────────────────────────
 # `pacman -Q xorg-server` returns success even when xlibre-xserver is
 # the actual installed package, because xlibre-xserver declares
 # provides=('xorg-server' ...) and pacman matches that. Match the
 # local package list literally to avoid the false positive.
 pkg_installed() { pacman -Q 2>/dev/null | awk -v p="$1" '$1==p {f=1} END{exit !f}'; }
+track_bin="nw-omarchy-track"
+if [ -n "${NW_OMARCHY_PATH:-}" ] && [ -x "$NW_OMARCHY_PATH/bin/nw-omarchy-track" ]; then
+    track_bin="$NW_OMARCHY_PATH/bin/nw-omarchy-track"
+fi
+
 have_xlibre=0; have_xorg=0
 pkg_installed xlibre-xserver && have_xlibre=1
 pkg_installed xorg-server    && have_xorg=1
 
 stale_repo=0
 grep -qF "$OLD_REPO_URL" "$PACMAN_CONF" && stale_repo=1
+old_section=0
+grep -q '^\[xlibre\]' "$PACMAN_CONF" && old_section=1
+repo_present=0
+grep -qE "^\[$XLIBRE_REPO\]" "$PACMAN_CONF" && repo_present=1
 
-if [ "$have_xlibre" = 1 ] && [ "$have_xorg" = 0 ] && [ "$stale_repo" = 0 ]; then
-    say "xlibre: already on XLibre — nothing to do."
-    exit 0
-fi
+# Snapshot installed packages now; diffing after the swap tells us exactly
+# which xorg/xf86 packages XLibre displaced, so uninstall can restore them.
+declare -A WAS_INSTALLED=()
+while IFS= read -r pkg; do
+    [ -n "$pkg" ] && WAS_INSTALLED["$pkg"]=1
+done < <(pacman -Qq 2>/dev/null || true)
 
 # ── repo + key trust ─────────────────────────────────────────────────
-if sudo pacman-key --list-keys "$XLIBRE_KEY" >/dev/null 2>&1; then
+# Repair repo/key even when already on XLibre: an older install could have
+# left a dead x11libre.net entry or an untrusted key behind. Keep dry-run
+# sudo-free by not probing pacman-key (root-only keyring) during preview.
+key_trusted=0
+if [ "$DRY_RUN" = "1" ]; then
+    say "[dry] would check XLibre signing key $XLIBRE_KEY"
+else
+    if sudo pacman-key --list-keys "$XLIBRE_KEY" >/dev/null 2>&1; then
+        key_trusted=1
+    fi
+fi
+
+if [ "$key_trusted" = 1 ]; then
     say "✓ XLibre signing key already trusted"
 else
     say "→ trusting XLibre signing key $XLIBRE_KEY"
     run sudo pacman-key --recv-keys "$XLIBRE_KEY"
     run sudo pacman-key --lsign-key "$XLIBRE_KEY"
+    run "$track_bin" record pacman-key "$XLIBRE_KEY"
 fi
 
-if [ "$stale_repo" = 1 ]; then
-    say "→ repointing the retired x11libre.net repo at $XLIBRE_REPO_URL"
-    backup_dir="${NW_OMARCHY_STATE:-$HOME/.local/state/nw-omarchy}/backups"
-    run mkdir -p "$backup_dir"
-    run cp "$PACMAN_CONF" "$backup_dir/etc_pacman.conf.$(date +%Y%m%d-%H%M%S)"
-    run sudo sed -i "s#$OLD_REPO_URL#$XLIBRE_REPO_URL#" "$PACMAN_CONF"
+pacman_backup=""
+backup_pacman_conf() {
+    if [ -z "$pacman_backup" ]; then
+        local backup_dir ts
+        backup_dir="${NW_OMARCHY_STATE:-$HOME/.local/state/nw-omarchy}/backups"
+        ts="$(date +%Y%m%d-%H%M%S)"
+        pacman_backup="$backup_dir/etc_pacman.conf.$ts"
+        run mkdir -p "$backup_dir"
+        run cp -a "$PACMAN_CONF" "$pacman_backup"
+        run "$track_bin" record file "$PACMAN_CONF" "$pacman_backup"
+    fi
+}
+
+repo_changed=0
+if [ "$stale_repo" = 1 ] || { [ "$old_section" = 1 ] && [ "$repo_present" = 0 ]; }; then
+    if [ "$stale_repo" = 1 ]; then
+        say "→ repointing the retired x11libre.net repo at $XLIBRE_REPO_URL"
+    fi
+    backup_pacman_conf
+    if [ "$stale_repo" = 1 ]; then
+        run sudo sed -i "s#$OLD_REPO_URL#$XLIBRE_REPO_URL#g" "$PACMAN_CONF"
+    fi
     # Upstream drops the old [xlibre] section name at the end of 2026.
-    if ! grep -q "^\[$XLIBRE_REPO\]" "$PACMAN_CONF"; then
+    if [ "$repo_present" = 0 ] && grep -q '^\[xlibre\]' "$PACMAN_CONF"; then
         run sudo sed -i "s/^\[xlibre\]/[$XLIBRE_REPO]/" "$PACMAN_CONF"
     fi
-elif grep -qE '^\[xlibre(-stable|-oldstable|-beta)?\]' "$PACMAN_CONF"; then
+    repo_present=1
+    repo_changed=1
+elif [ "$repo_present" = 1 ]; then
     say "✓ XLibre repo already in $PACMAN_CONF"
+elif grep -qE '^\[xlibre(-oldstable|-beta)?\]' "$PACMAN_CONF"; then
+    say "✓ XLibre repo already in $PACMAN_CONF"
+    repo_present=1
 else
     say "→ adding [$XLIBRE_REPO] repo to $PACMAN_CONF"
+    backup_pacman_conf
     if [ "$DRY_RUN" != "1" ]; then
         printf '\n[%s]\nServer = %s\n' "$XLIBRE_REPO" "$XLIBRE_REPO_URL" | sudo tee -a "$PACMAN_CONF" >/dev/null
     else
         say "[dry] append [$XLIBRE_REPO] / Server=$XLIBRE_REPO_URL to $PACMAN_CONF"
     fi
+    repo_present=1
+    repo_changed=1
 fi
-
-run sudo pacman -Sy
 
 if [ "$have_xlibre" = 1 ] && [ "$have_xorg" = 0 ]; then
-    say "xlibre: already on XLibre; repo updated."
+    if [ "$repo_changed" = 1 ]; then
+        say "xlibre: already on XLibre; repo repaired (no package swap needed)."
+    else
+        say "xlibre: already on XLibre — nothing to do."
+    fi
     exit 0
 fi
+
+# Full upgrade rather than bare -Sy: Arch does not support partial upgrades,
+# and syncing only the db before installing XLibre can break dependencies.
+run sudo pacman -Syu --noconfirm
 
 # ── compute install set ──────────────────────────────────────────────
 declare -a to_install=(xlibre-xserver xlibre-xserver-common)
@@ -139,10 +192,15 @@ done < <(pacman -Qq 2>/dev/null)
 
 mapfile -t to_install < <(printf '%s\n' "${to_install[@]}" | awk '!seen[$0]++')
 
-# Dry-run can't validate against the repo (we didn't really `pacman -Sy`), so
-# just preview the computed set and the transaction, then stop.
+# Dry-run can't validate against the repo (we didn't really sync), so just
+# preview the computed set and the transaction, then stop.
 if [ "$DRY_RUN" = "1" ]; then
     say "[dry] computed install set: ${to_install[*]}"
+    for p in "${to_install[@]}"; do
+        if [ -z "${WAS_INSTALLED[$p]:-}" ]; then
+            run "$track_bin" record pkg "$p"
+        fi
+    done
     run sudo pacman -S --needed --noconfirm "${to_install[@]}"
     say "[dry] (target validation + xf86 cleanup happen only on --apply)"
     exit 0
@@ -184,7 +242,17 @@ fi
 if [ "${#to_remove[@]}" -gt 0 ]; then
     say "→ removing ABI-orphaned xf86 drivers: ${to_remove[*]}"
     run sudo pacman -Rdd --noconfirm "${to_remove[@]}"
+    for p in "${to_remove[@]}"; do
+        run "$track_bin" record pkg-removed "$p"
+    done
 fi
+
+# Remember which available targets are genuinely new so only those are
+# recorded as `pkg` (already-installed ones are not ours to remove later).
+new_pkgs=()
+for p in "${available[@]}"; do
+    [ -z "${WAS_INSTALLED[$p]:-}" ] && new_pkgs+=("$p")
+done
 
 say "→ install set: ${available[*]}"
 # NOT --noconfirm: that answers the "Remove xorg-server?" conflict prompt with
@@ -201,6 +269,25 @@ if [ "$rc" -ne 0 ]; then
     say "✗ XLibre install transaction failed (pacman exit $rc)"
     exit 1
 fi
+
+# Track newly installed XLibre packages, then every xorg/xf86 package the
+# swap displaced (xorg-server + its common/features packages + drivers that
+# were replaced or removed). The snapshot diff catches conflict removals that
+# pacman did implicitly, not just our explicit -Rdd list.
+for p in "${new_pkgs[@]}"; do
+    if pkg_installed "$p"; then
+        "$track_bin" record pkg "$p"
+    fi
+done
+for p in "${!WAS_INSTALLED[@]}"; do
+    case "$p" in
+        xorg-server|xorg-server-*|xf86-input-*|xf86-video-*) ;;
+        *) continue ;;
+    esac
+    if ! pkg_installed "$p"; then
+        "$track_bin" record pkg-removed "$p"
+    fi
+done
 
 # ── verify ───────────────────────────────────────────────────────────
 # xlibre-xserver must be present and xorg-server gone (its conflicts= forced

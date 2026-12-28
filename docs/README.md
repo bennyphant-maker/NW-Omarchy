@@ -10,6 +10,7 @@ cd ~/.local/share/nw-omarchy
 ./install.sh --apply   # actually install
 
 # Pick "nw-bspwm" at the SDDM session selector on next login.
+# On Omarchy 4 (greetd autologin): sudo nw-omarchy-use-session bspwm, then reboot.
 ```
 
 ## Uninstall
@@ -22,10 +23,11 @@ cd ~/.local/share/nw-omarchy
 nw-omarchy-uninstall --apply
 ```
 
-The uninstaller reads `~/.local/state/nw-omarchy/manifest.tsv` and replays it in reverse:
+The uninstaller reads `$NW_OMARCHY_STATE/manifest.tsv` (default `~/.local/state/nw-omarchy/manifest.tsv`) and replays it in reverse:
 - removes only the packages it installed (`pkg-skip` rows are left alone)
 - restores backed-up configs from `~/.local/state/nw-omarchy/backups/`
-- removes `/usr/share/xsessions/nw-bspwm.desktop`
+- reinstalls packages the install displaced (`pkg-removed`, e.g. xorg-server + drivers after the XLibre swap) and deletes signing keys it trusted (`pacman-key`)
+- removes `/usr/share/xsessions/nw-bspwm.desktop` (and the greetd session-helper symlink when present)
 - wipes the state dir (pass `--keep-state` to retain)
 
 ## Topics
@@ -48,7 +50,7 @@ The uninstaller reads `~/.local/state/nw-omarchy/manifest.tsv` and replays it in
 nw-omarchy-doctor
 ```
 
-Lints the live system in eight sections (Packages, Manifest, SDDM picker, Theme integration, Alacritty, Session, Live daemons). Marks every line `[OK]` (healthy), `[!]` (broken — fix suggested), or `[-]` (informational). Read-only, no side effects. First thing to run when something feels off, or after any `omarchy-*` upgrade that might have shifted theme files around.
+Lints the live system in seven sections (Packages, Manifest, Login manager / session picker, Theme integration, Alacritty, Session / groups, Live daemons). The login-manager check detects greetd (Omarchy 4) vs SDDM (Omarchy 3) and checks the matching session-switch integration. Marks every line `[OK]` (healthy), `[!]` (broken — fix suggested), or `[-]` (informational). Read-only, no side effects. First thing to run when something feels off, or after any `omarchy-*` upgrade that might have shifted theme files around.
 
 ## Gotchas worth knowing
 
@@ -93,7 +95,7 @@ bspwmrc launches sxhkd with `-c default-rc user-rc` — the **main** config goes
 
 ### Hypr session is untouched
 
-Nothing under `~/.config/hypr/`, `~/.local/share/omarchy/`, or `/etc/sddm.conf` is modified. Hyprland keeps appearing in the SDDM session menu next to `nw-bspwm`.
+Nothing under `~/.config/hypr/`, `~/.local/share/omarchy/`, or `/etc/sddm.conf` is modified. On SDDM, Hyprland keeps appearing in the session menu next to `nw-bspwm`; on Omarchy 4 / greetd, password login lands in Hyprland and `nw-omarchy-use-session` chooses the autologin target.
 
 ### Stock omarchy SDDM theme has no session picker
 

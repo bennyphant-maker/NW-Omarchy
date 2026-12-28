@@ -1,17 +1,30 @@
 #!/usr/bin/env bash
 # X11 port of omarchy-launch-editor. Opens $EDITOR (default nvim);
-# TUI editors get wrapped in alacritty.
+# TUI editors get wrapped in alacritty with the same class launch-tui uses.
 
 set -e
 
-EDITOR="${EDITOR:-nvim}"
-command -v "$EDITOR" >/dev/null 2>&1 || EDITOR=nvim
+# Support EDITOR values with arguments, e.g. "code --wait".
+read -r -a ed_parts <<< "${EDITOR:-nvim}"
+[ "${#ed_parts[@]}" -gt 0 ] || ed_parts=(nvim)
+bin="${ed_parts[0]}"
+extra=("${ed_parts[@]:1}")
+if ! command -v "$bin" >/dev/null 2>&1; then
+    bin=nvim
+    extra=()
+fi
+base="$(basename "$bin")"
 
-case "$EDITOR" in
-    nvim|vim|nano|micro|hx|helix|fresh)
-        exec nw-omarchy-launch-tui "$EDITOR" "$@"
+case "$base" in
+    nvim|vim|vi|nano|micro|hx|helix|fresh)
+        if [ "${#extra[@]}" -gt 0 ]; then
+            exec setsid alacritty --class "org.nw-omarchy.$base" \
+                -e "$bin" "${extra[@]}" "$@"
+        else
+            exec nw-omarchy-launch-tui "$bin" "$@"
+        fi
         ;;
     *)
-        exec setsid "$EDITOR" "$@"
+        exec setsid "$bin" "${extra[@]}" "$@"
         ;;
 esac

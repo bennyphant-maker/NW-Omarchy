@@ -3,7 +3,7 @@
 #
 # Manifest:    $NW_OMARCHY_STATE/manifest.tsv (default: ~/.local/state/nw-omarchy/manifest.tsv)
 # Schema:      timestamp <TAB> action <TAB> target <TAB> backup
-# Actions:     pkg | pkg-skip | file | symlink | dir | xsession
+# Actions:     pkg | pkg-skip | pkg-removed | file | symlink | dir | xsession | pacman-key
 #              ("backup" is "-" when there was nothing to displace)
 
 set -euo pipefail
@@ -43,6 +43,18 @@ case "$cmd" in
         action="$1"; target="$2"; backup="${3:--}"
         if awk -F'\t' -v a="$action" -v t="$target" \
             'NR>1 && $2==a && $3==t {found=1} END{exit !found}' "$MANIFEST"; then
+            # Already recorded. A later install can displace a newer file and
+            # create a fresh backup — keep the manifest pointing at the latest
+            # backup so uninstall restores what was overwritten last. Preserve
+            # an existing backup when the new invocation has none ("-").
+            if [ "$backup" != "-" ]; then
+                tmp="$MANIFEST.tmp.$$"
+                awk -F'\t' -v OFS='\t' -v a="$action" -v t="$target" -v b="$backup" '
+                    NR>1 && $2==a && $3==t { $4=b }
+                    { print }
+                ' "$MANIFEST" > "$tmp"
+                mv -f "$tmp" "$MANIFEST"
+            fi
             exit 0
         fi
         printf '%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$action" "$target" "$backup" >> "$MANIFEST"

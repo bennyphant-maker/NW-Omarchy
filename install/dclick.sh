@@ -29,10 +29,14 @@ run() {
 
 if [ ! -x "$OUT" ] || [ "$SRC" -nt "$OUT" ]; then
     if ! command -v "$CC" >/dev/null 2>&1; then
-        echo "dclick: C compiler '$CC' not found — install gcc (or set CC)" >&2
-        exit 1
-    fi
-    if [ "$DRY_RUN" = "1" ]; then
+        if [ "$DRY_RUN" = "1" ]; then
+            echo "  [dry] C compiler '$CC' not found (the packages step installs gcc)"
+            run "$CC" -O2 -o "$OUT" "$SRC" -lX11
+        else
+            echo "dclick: C compiler '$CC' not found — install gcc (or set CC)" >&2
+            exit 1
+        fi
+    elif [ "$DRY_RUN" = "1" ]; then
         run "$CC" -O2 -o "$OUT" "$SRC" -lX11
     else
         tmp="$OUT.tmp.$$"

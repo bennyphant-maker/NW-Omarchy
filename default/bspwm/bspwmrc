@@ -4,6 +4,7 @@
 # Reload bspwm config (without restarting): bspc wm -r
 
 NW_DEFAULT="$HOME/.local/share/nw-omarchy/default"
+NW_STATE="${NW_OMARCHY_STATE:-$HOME/.local/state/nw-omarchy}"
 
 # sxhkd does NOT source .bashrc, so the omarchy + nw-omarchy bin dirs that
 # .bashrc puts on PATH for interactive shells aren't visible here. Add them
@@ -41,6 +42,19 @@ if command -v xrandr >/dev/null 2>&1; then
         SC_OUT=$(xrandr --query | awk '/ connected primary/ {print $1; exit}')
         [ -n "$SC_OUT" ] && xrandr --output "$SC_OUT" --scale "${SC_FACTOR}x${SC_FACTOR}" >/dev/null 2>&1
     fi
+fi
+
+# Stable theme path used by polybar's include-file and rofi's @import.
+# install/themed.sh creates and tracks this symlink; self-heal here so a
+# session still gets its bar/theme even if started before install --apply.
+if [ ! -e "$NW_STATE/omarchy-current/theme/polybar-colors.ini" ]; then
+    for _omarchy_current in "$HOME/.local/state/omarchy/current" "$HOME/.config/omarchy/current"; do
+        if [ -d "$_omarchy_current" ]; then
+            mkdir -p "$NW_STATE"
+            ln -sfn "$_omarchy_current" "$NW_STATE/omarchy-current"
+            break
+        fi
+    done
 fi
 
 #─── input prefs (parity with omarchy hypr input.conf) ──────────────
@@ -229,24 +243,38 @@ dunst &
 # bar
 "$HOME/.config/polybar/launch.sh" &
 
-# screen locking on suspend / idle (relies on logind + xss-lock)
-xss-lock --transfer-sleep-lock -- nw-omarchy-lock &
+# screen locking on suspend / idle (relies on logind + xss-lock). Guarded so
+# `bspc wm -r` doesn't spawn a second daemon or re-enable a lock the user
+# turned off with nw-omarchy-toggle-idle.
+if [ ! -f "$NW_STATE/idle-lock.disabled" ] && ! pgrep -x xss-lock >/dev/null 2>&1; then
+    xss-lock --transfer-sleep-lock -- nw-omarchy-lock >/dev/null 2>&1 &
+fi
 
-# systray helpers
-nm-applet --indicator   >/dev/null 2>&1 &
-blueman-applet          >/dev/null 2>&1 &
-pasystray               >/dev/null 2>&1 &
+# systray helpers (start once; reloads must not duplicate them)
+if ! pgrep -x nm-applet >/dev/null 2>&1 && command -v nm-applet >/dev/null 2>&1; then
+    nm-applet --indicator >/dev/null 2>&1 &
+fi
+if ! pgrep -x blueman-applet >/dev/null 2>&1 && command -v blueman-applet >/dev/null 2>&1; then
+    blueman-applet >/dev/null 2>&1 &
+fi
+if ! pgrep -x pasystray >/dev/null 2>&1 && command -v pasystray >/dev/null 2>&1; then
+    pasystray >/dev/null 2>&1 &
+fi
 
 # Desktop double-click → wallpaper menu. bspwm can't bind clicks on the
 # empty desktop and xbindkeys has no plain double-click syntax, so a tiny
 # X11 listener (src/nw-omarchy-desktop-dclick.c) watches ButtonPress on
 # bspwm's per-output desktop window (selecting root gets BadAccess on this
-# server). Built at install time by install/dclick.sh.
+# server). Built at install time by install/dclick.sh. Guarded against
+# duplicate listeners on reload.
 DCLICK="$HOME/.local/share/nw-omarchy/bin/nw-omarchy-desktop-dclick"
-[ -x "$DCLICK" ] && \
+if [ -x "$DCLICK" ] && ! pgrep -f "/nw-omarchy-desktop-dclick" >/dev/null 2>&1; then
     "$DCLICK" "$HOME/.local/share/nw-omarchy/bin/nw-omarchy-menu Background" \
         >/dev/null 2>&1 &
+fi
 
 # Bottom app dock (Omarchy 4 parity). plank lives in extra; this line is a
 # no-op until it is installed (sudo pacman -S plank).
-command -v plank >/dev/null 2>&1 && plank >/dev/null 2>&1 &
+if ! pgrep -x plank >/dev/null 2>&1 && command -v plank >/dev/null 2>&1; then
+    plank >/dev/null 2>&1 &
+fi

@@ -22,7 +22,7 @@ mode="${1:-paste}"
 cls=$(xdotool getactivewindow getwindowclassname 2>/dev/null || true)
 term=0
 case "$cls" in
-    *terminal*|*Terminal*|*alacritty*|*Alacritty*) term=1 ;;
+    *terminal*|*Terminal*|*alacritty*|*Alacritty*|org.nw-omarchy.*|*foot*|*Foot*|*kitty*|*Kitty*|*wezterm*|*WezTerm*|*ghostty*|*Ghostty*) term=1 ;;
 esac
 
 # evdev keycodes: ctrl=29 shift=42 x=45 c=46 v=47

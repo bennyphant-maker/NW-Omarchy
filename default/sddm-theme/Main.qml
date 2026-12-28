@@ -7,7 +7,7 @@ Rectangle {
     height: 480
     color: "#000000"
 
-    property string currentUser: userModel.lastUser
+    property string currentUser: (typeof userModel !== "undefined" && userModel.lastUser) ? userModel.lastUser : ""
 
     // sessionIndex is the picker's current pick. We resolve the initial
     // value in Component.onCompleted (after the Repeater has populated),
@@ -34,10 +34,15 @@ Rectangle {
         return it ? it.sessionName : ""
     }
 
+    function updateSessionLabel() {
+        sessionLabel.text = "session: " + sessionName(sessionIndex) + "   (↑/↓ to switch)"
+    }
+
     function cycleSession(delta) {
         var n = sessionRepeater.count
         if (n <= 0) return
         sessionIndex = (sessionIndex + delta + n) % n
+        updateSessionLabel()
     }
 
     Connections {
@@ -45,7 +50,10 @@ Rectangle {
         function onLoginFailed() {
             errorMessage.text = "Login failed"
             password.text = ""
-            password.focus = true
+            if (username.text.length > 0)
+                password.focus = true
+            else
+                username.focus = true
         }
         function onLoginSucceeded() {
             errorMessage.text = ""
@@ -58,11 +66,57 @@ Rectangle {
         width: parent.width
 
         Image {
+            id: logo
             source: "logo.svg"
             width: root.width * 0.35
-            height: Math.round(width * sourceSize.height / sourceSize.width)
+            height: status === Image.Ready ? Math.round(root.height * 0.18) : 0
             fillMode: Image.PreserveAspectFit
+            visible: status === Image.Ready
             anchors.horizontalCenter: parent.horizontalCenter
+        }
+
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: root.width * 0.007
+
+            Text {
+                text: ""
+                color: "#ffffff"
+                font.family: "JetBrainsMono Nerd Font"
+                font.pixelSize: root.height * 0.025
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            Rectangle {
+                width: root.width * 0.25
+                height: root.height * 0.04
+                color: "#000000"
+                border.color: "#ffffff"
+                border.width: 1
+                clip: true
+
+                TextInput {
+                    id: username
+                    anchors.fill: parent
+                    anchors.margins: root.height * 0.008
+                    verticalAlignment: TextInput.AlignVCenter
+                    font.family: "JetBrainsMono Nerd Font"
+                    font.pixelSize: root.height * 0.02
+                    color: "#ffffff"
+                    selectByMouse: true
+                    onTextChanged: root.currentUser = text
+
+                    Keys.onPressed: {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            password.forceActiveFocus()
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Tab) {
+                            password.forceActiveFocus()
+                            event.accepted = true
+                        }
+                    }
+                }
+            }
         }
 
         Row {
@@ -78,7 +132,7 @@ Rectangle {
             }
 
             Rectangle {
-                width: root.width * 0.17
+                width: root.width * 0.25
                 height: root.height * 0.04
                 color: "#000000"
                 border.color: "#ffffff"
@@ -97,10 +151,15 @@ Rectangle {
                     passwordCharacter: "•"
                     color: "#ffffff"
                     focus: true
+                    selectByMouse: true
 
                     Keys.onPressed: {
                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            sddm.login(root.currentUser, password.text, root.sessionIndex)
+                            if (root.currentUser.length > 0) {
+                                sddm.login(root.currentUser, password.text, root.sessionIndex)
+                            } else {
+                                username.forceActiveFocus()
+                            }
                             event.accepted = true
                         } else if (event.key === Qt.Key_Up) {
                             root.cycleSession(-1)
@@ -149,6 +208,11 @@ Rectangle {
                 }
             }
         }
-        password.forceActiveFocus()
+        username.text = root.currentUser
+        updateSessionLabel()
+        if (root.currentUser.length === 0)
+            username.forceActiveFocus()
+        else
+            password.forceActiveFocus()
     }
 }

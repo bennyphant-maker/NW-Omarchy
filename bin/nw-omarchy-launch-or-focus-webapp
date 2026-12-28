@@ -7,5 +7,13 @@
 set -e
 [ "$#" -ge 2 ] || { echo "usage: $(basename "$0") <window-pattern> <url> [extras...]" >&2; exit 1; }
 
+shquote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 PATTERN="$1"; shift
-exec nw-omarchy-launch-or-focus "$PATTERN" "nw-omarchy-launch-webapp $*"
+cmd="nw-omarchy-launch-webapp"
+for arg in "$@"; do
+    cmd+=" $(shquote "$arg")"
+done
+exec nw-omarchy-launch-or-focus "$PATTERN" "$cmd"

@@ -5,5 +5,13 @@
 set -e
 [ "$#" -ge 1 ] || { echo "usage: $(basename "$0") <cmd> [args...]" >&2; exit 1; }
 
-CLASS="org.nw-omarchy.$(basename "${1%% *}")"
-exec nw-omarchy-launch-or-focus "$CLASS" "nw-omarchy-launch-tui $*"
+shquote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+CLASS="${NW_OMARCHY_TUI_CLASS:-org.nw-omarchy.$(basename "$1")}"
+cmd="nw-omarchy-launch-tui"
+for arg in "$@"; do
+    cmd+=" $(shquote "$arg")"
+done
+exec nw-omarchy-launch-or-focus "$CLASS" "$cmd"

@@ -57,47 +57,104 @@ else
     bad "$M missing — has install --apply ever run?"
 fi
 
-#─── SDDM picker ─────────────────────────────────────────────────────
-section "SDDM picker"
-if [ -f /usr/share/sddm/themes/nw-omarchy/Main.qml ]; then
-    ok "/usr/share/sddm/themes/nw-omarchy/ installed"
-else
-    bad "/usr/share/sddm/themes/nw-omarchy/Main.qml missing — nw-omarchy-sddm-picker enable"
+#─── Login manager / session picker ─────────────────────────────────
+section "Login manager / session picker"
+svc_active() {
+    command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$1" 2>/dev/null
+}
+svc_enabled() {
+    command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet "$1" 2>/dev/null
+}
+LOGIN_FLAVOR=""
+if svc_active greetd; then
+    LOGIN_FLAVOR=greetd
+elif svc_active sddm; then
+    LOGIN_FLAVOR=sddm
+elif svc_enabled greetd; then
+    LOGIN_FLAVOR=greetd
+elif svc_enabled sddm; then
+    LOGIN_FLAVOR=sddm
+elif [ -f /etc/greetd/config.toml ] || command -v greetd >/dev/null 2>&1; then
+    LOGIN_FLAVOR=greetd
+elif [ -d /usr/share/sddm/themes/omarchy ] || command -v sddm >/dev/null 2>&1; then
+    LOGIN_FLAVOR=sddm
 fi
 
-if [ -f /etc/sddm.conf.d/zz-nw-omarchy.conf ]; then
-    ok "/etc/sddm.conf.d/zz-nw-omarchy.conf present"
-else
-    bad "/etc/sddm.conf.d/zz-nw-omarchy.conf missing — nw-omarchy-sddm-picker enable"
-fi
-if [ -f /etc/sddm.conf.d/20-nw-omarchy.conf ]; then
-    info "stale /etc/sddm.conf.d/20-nw-omarchy.conf present (pre-fix name) — re-run install to remove"
-fi
-# What SDDM actually resolves [Theme] Current= to is the LAST writer across
-# conf.d/*.conf (lexical order). That's the real signal — our file losing to a
-# later one (e.g. autologin.conf) is the bug that hides the picker.
-eff=""
-for f in $(printf '%s\n' /etc/sddm.conf.d/*.conf | sort); do
-    [ -f "$f" ] || continue
-    c=$(awk '/^\[Theme\]/{t=1;next} /^\[/{t=0} t && /^[[:space:]]*Current=/{gsub(/[ \t]/,"",$0); sub(/^Current=/,""); v=$0} END{print v}' "$f")
-    [ -n "$c" ] && eff="$c"
-done
-if [ "$eff" = "nw-omarchy" ]; then
-    ok "effective [Theme] Current=nw-omarchy (the picker theme wins the conf.d merge)"
-else
-    bad "effective [Theme] Current=${eff:-(unset)} — picker theme is overridden; a conf.d file sorts after zz-nw-omarchy.conf"
-fi
-
-# Any conf in /etc/sddm.conf.d/ (any extension!) that still triggers autologin
-# silently bypasses the picker on boot. Worth flagging.
-shopt -s nullglob
-for f in /etc/sddm.conf.d/*; do
-    [ -f "$f" ] || continue
-    if grep -q '^\[Autologin\]' "$f" 2>/dev/null && grep -qE '^User=.+' "$f" 2>/dev/null; then
-        info "$f declares [Autologin] User=… — SDDM bypasses the picker at boot"
+if [ "$LOGIN_FLAVOR" = greetd ]; then
+    ok "greetd login manager detected (Omarchy 4.x layout)"
+    use_link="/usr/local/bin/nw-omarchy-use-session"
+    expected_use="$NW_OMARCHY_PATH/bin/nw-omarchy-use-session"
+    if [ -L "$use_link" ] && [ "$(readlink "$use_link")" = "$expected_use" ]; then
+        ok "$use_link → $expected_use"
+    elif [ -e "$use_link" ] || [ -L "$use_link" ]; then
+        bad "$use_link exists but does not point at $expected_use — run install.sh --apply"
+    else
+        bad "$use_link missing — nw-omarchy-sddm-picker enable (or install.sh --apply)"
     fi
-done
-shopt -u nullglob
+
+    greetd_cfg=/etc/greetd/config.toml
+    if [ -f "$greetd_cfg" ]; then
+        greetd_cmd="$(awk '
+            /^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[initial_session\][[:space:]]*$/); next }
+            s && /^[[:space:]]*command[[:space:]]*=/ {
+                if (match($0, /"[^"]*"/)) print substr($0, RSTART+1, RLENGTH-2)
+                exit
+            }
+        ' "$greetd_cfg")"
+        if [ "${greetd_cmd##*/}" = "nw-omarchy-greetd-session" ]; then
+            ok "greetd autologin: $greetd_cmd"
+        elif [ -n "$greetd_cmd" ]; then
+            info "greetd autologin: $greetd_cmd"
+        else
+            bad "$greetd_cfg has no [initial_session] command — run sudo nw-omarchy-use-session bspwm|hyprland"
+        fi
+    else
+        info "$greetd_cfg not found — cannot inspect autologin session"
+    fi
+elif [ "$LOGIN_FLAVOR" = sddm ]; then
+    info "SDDM login manager detected (Omarchy 3.x layout)"
+    if [ -f /usr/share/sddm/themes/nw-omarchy/Main.qml ]; then
+        ok "/usr/share/sddm/themes/nw-omarchy/ installed"
+    else
+        bad "/usr/share/sddm/themes/nw-omarchy/Main.qml missing — nw-omarchy-sddm-picker enable"
+    fi
+
+    if [ -f /etc/sddm.conf.d/zz-nw-omarchy.conf ]; then
+        ok "/etc/sddm.conf.d/zz-nw-omarchy.conf present"
+    else
+        bad "/etc/sddm.conf.d/zz-nw-omarchy.conf missing — nw-omarchy-sddm-picker enable"
+    fi
+    if [ -f /etc/sddm.conf.d/20-nw-omarchy.conf ]; then
+        info "stale /etc/sddm.conf.d/20-nw-omarchy.conf present (pre-fix name) — re-run install to remove"
+    fi
+    # What SDDM actually resolves [Theme] Current= to is the LAST writer across
+    # conf.d/*.conf (lexical order). That's the real signal — our file losing to a
+    # later one (e.g. autologin.conf) is the bug that hides the picker.
+    eff=""
+    for f in $(printf '%s\n' /etc/sddm.conf.d/*.conf | sort); do
+        [ -f "$f" ] || continue
+        c=$(awk '/^\[Theme\]/{t=1;next} /^\[/{t=0} t && /^[[:space:]]*Current=/{gsub(/[ \t]/,"",$0); sub(/^Current=/,""); v=$0} END{print v}' "$f")
+        [ -n "$c" ] && eff="$c"
+    done
+    if [ "$eff" = "nw-omarchy" ]; then
+        ok "effective [Theme] Current=nw-omarchy (the picker theme wins the conf.d merge)"
+    else
+        bad "effective [Theme] Current=${eff:-(unset)} — picker theme is overridden; a conf.d file sorts after zz-nw-omarchy.conf"
+    fi
+
+    # Any conf in /etc/sddm.conf.d/ (any extension!) that still triggers autologin
+    # silently bypasses the picker on boot. Worth flagging.
+    shopt -s nullglob
+    for f in /etc/sddm.conf.d/*; do
+        [ -f "$f" ] || continue
+        if awk '/^[[:space:]]*\[Autologin\]/{a=1;next} /^[[:space:]]*\[/{a=0} a && /^[[:space:]]*User=[^[:space:]]/{f=1} END{exit !f}' "$f"; then
+            info "$f declares [Autologin] User=… — SDDM bypasses the picker at boot"
+        fi
+    done
+    shopt -u nullglob
+else
+    info "neither greetd nor SDDM detected — skipping session-picker checks"
+fi
 
 #─── Theme integration ──────────────────────────────────────────────
 section "Theme integration"

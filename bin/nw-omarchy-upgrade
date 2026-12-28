@@ -10,8 +10,9 @@
 #   5. update the local version stamp
 #
 # Tracks the locally-installed version at:
-#   $XDG_STATE_HOME/nw-omarchy/version
-#   (defaults to ~/.local/state/nw-omarchy/version)
+#   $NW_OMARCHY_STATE/version
+#   (defaults to ~/.local/state/nw-omarchy/version — same state dir as the
+#   manifest, NOT $XDG_STATE_HOME/nw-omarchy, which install.sh never writes)
 #
 # Usage:
 #   nw-omarchy-upgrade           # do everything
@@ -21,9 +22,9 @@
 
 set -euo pipefail
 
-REPO_URL='https://github.com/akitaonrails/NW-Omarchy'
-REPO_PATH="$HOME/.local/share/nw-omarchy"
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/nw-omarchy"
+REPO_URL="${NW_OMARCHY_REPO_URL:-https://github.com/akitaonrails/NW-Omarchy}"
+REPO_PATH="${NW_OMARCHY_PATH:-$HOME/.local/share/nw-omarchy}"
+STATE_DIR="${NW_OMARCHY_STATE:-$HOME/.local/state/nw-omarchy}"
 VERSION_FILE="$STATE_DIR/version"
 
 check_only=0
@@ -45,16 +46,14 @@ say()   { printf '%s\n' "$*"; }
 bold()  { printf '\033[1m%s\033[0m\n' "$*"; }
 green() { printf '\033[32m%s\033[0m\n' "$*"; }
 
-mkdir -p "$STATE_DIR"
-
 # ── current vs latest ───────────────────────────────────────────────
 current=$(cat "$VERSION_FILE" 2>/dev/null || echo "0.0")
 
-# Pull the latest semver tag from the remote (vX.Y.Z form). git
-# ls-remote sorts in lexical order; --sort='-v:refname' gives version
-# order DESC so head -1 is the newest.
+# Pull the latest semver tag from the remote (vX.Y.Z form). --sort gives
+# version order DESC; awk reads the whole stream so git never gets SIGPIPE
+# (which pipefail would turn into a fatal abort). `|| true` covers offline.
 latest_ref=$(git ls-remote --tags --refs --sort='-v:refname' "$REPO_URL" 'v*' 2>/dev/null \
-    | head -1 | awk '{print $2}')
+    | awk 'NR==1 {print $2}') || latest_ref=""
 latest=${latest_ref#refs/tags/v}
 
 if [ -z "$latest" ]; then
@@ -81,11 +80,11 @@ if [ "$auto_yes" = 0 ]; then
     if [ "$no_pacman" = 0 ]; then
         say "Will run: yay -Syu --noconfirm (or pacman -Syu if yay missing)"
     fi
-    if [ "$current" != "$latest" ]; then
+    if [ "$current" != "$latest" ] && [ "$latest" != 'master' ]; then
         say "Will fetch nw-omarchy v$latest, run migrations $current → $latest,"
         say "then re-run install.sh --apply."
     else
-        say "nw-omarchy already at $current; will only run system package upgrade."
+        say "nw-omarchy already at $current; will run install.sh --apply to converge state."
     fi
     say
     read -rp "Proceed? [y/N] " ans
@@ -104,12 +103,28 @@ if [ "$no_pacman" = 0 ]; then
 fi
 
 # ── 2. repo upgrade (only if version moved) ─────────────────────────
+repo_updated=0
 if [ "$current" != "$latest" ] && [ "$latest" != 'master' ]; then
     say
     bold "==> nw-omarchy v$current → v$latest"
     [ -d "$REPO_PATH/.git" ] || { say "ERROR: $REPO_PATH is not a git clone"; exit 1; }
-    git -C "$REPO_PATH" fetch --tags
-    git -C "$REPO_PATH" checkout "v$latest"
+    git -C "$REPO_PATH" fetch --tags "$REPO_URL"
+    target_ref="v$latest"
+    if ! git -C "$REPO_PATH" rev-parse -q --verify "refs/tags/$target_ref" >/dev/null; then
+        say "ERROR: tag $target_ref not found after fetch from $REPO_URL"; exit 1
+    fi
+    # Refuse to silently abandon local/fork commits by checking out an
+    # upstream tag that does not contain HEAD. (A fork branch ahead of the
+    # upstream release would otherwise be replaced by upstream code.)
+    if ! git -C "$REPO_PATH" merge-base --is-ancestor HEAD "refs/tags/$target_ref" 2>/dev/null; then
+        branch="$(git -C "$REPO_PATH" symbolic-ref --short -q HEAD || echo detached)"
+        say "ERROR: $REPO_PATH is on '$branch' with commits not contained in $target_ref."
+        say "       Refusing to check out $target_ref and discard fork/local work."
+        say "       Update that branch from your own remote (or set NW_OMARCHY_REPO_URL)."
+        exit 1
+    fi
+    git -C "$REPO_PATH" checkout "$target_ref"
+    repo_updated=1
 
     # ── 3. migrations ────────────────────────────────────────────
     say
@@ -129,18 +144,22 @@ if [ "$current" != "$latest" ] && [ "$latest" != 'master' ]; then
             fi
         done
     fi
+fi
 
-    # ── 4. install.sh --apply ────────────────────────────────────
-    say
-    bold "==> install.sh --apply"
-    "$REPO_PATH/install.sh" --apply
+# ── 4. install.sh --apply (always — converges same-version installs too) ──
+say
+bold "==> install.sh --apply"
+[ -x "$REPO_PATH/install.sh" ] || { say "ERROR: $REPO_PATH/install.sh missing or not executable"; exit 1; }
+"$REPO_PATH/install.sh" --apply
 
-    # ── 5. version stamp ─────────────────────────────────────────
+# ── 5. version stamp ─────────────────────────────────────────────
+if [ "$repo_updated" = 1 ]; then
+    mkdir -p "$STATE_DIR"
     echo "$latest" >"$VERSION_FILE"
     green "==> nw-omarchy now at $latest"
 else
     say
-    say "==> nw-omarchy unchanged ($current)"
+    say "==> nw-omarchy unchanged ($current); install state converged"
 fi
 
 green "Upgrade complete."

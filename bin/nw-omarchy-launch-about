@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
 # fastfetch system info. Parity with omarchy-launch-about.
-exec nw-omarchy-launch-or-focus-tui "bash -c 'fastfetch; read -n 1 -s'"
+export NW_OMARCHY_TUI_CLASS=org.nw-omarchy.fastfetch
+exec nw-omarchy-launch-or-focus-tui bash -c 'fastfetch; read -n 1 -s'

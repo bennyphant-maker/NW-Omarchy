@@ -11,19 +11,29 @@
 
 set -e
 
-# Toggle: a running slop indicates a previous invocation is still selecting;
-# kill it and exit so the same binding cancels the action.
-if pgrep -x slop >/dev/null; then
-    pkill -x slop || true
-    exit 0
-fi
+MODE="${1:-smart}"
+
+# Toggle: a running slop indicates a previous region/smart selection is still
+# active; kill it and exit so the same binding cancels. Fullscreen/delayed
+# modes never use slop, so don't let a stray slop cancel them.
+case "$MODE" in
+    region|smart)
+        if pgrep -x slop >/dev/null; then
+            pkill -x slop || true
+            exit 0
+        fi
+        ;;
+    fullscreen|delayed-fullscreen) ;;
+    *)
+        echo "unknown mode: $MODE (region|fullscreen|delayed-fullscreen|smart)" >&2
+        exit 1
+        ;;
+esac
 
 [ -f ~/.config/user-dirs.dirs ] && . ~/.config/user-dirs.dirs
 PICTURES="${XDG_PICTURES_DIR:-$HOME/Pictures}"
 OUTPUT_DIR="${OMARCHY_SCREENSHOT_DIR:-$PICTURES/Screenshots}"
 mkdir -p "$OUTPUT_DIR"
-
-MODE="${1:-smart}"
 
 FILENAME="screenshot-$(date +'%Y-%m-%d_%H-%M-%S').png"
 FILEPATH="$OUTPUT_DIR/$FILENAME"

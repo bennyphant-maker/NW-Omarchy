@@ -57,29 +57,65 @@ GEO=$(xdpyinfo | awk '/dimensions:/ {print $2; exit}')   # e.g. 1920x1200
 
 OUT="$OUTDIR/screenrecord-$(date +'%Y-%m-%d_%H-%M-%S').mp4"
 
-# Build ffmpeg argv.
+# Build ffmpeg argv. Input 0 is always the screen; optional inputs follow in
+# a fixed order and their real indices are tracked so the filter graph/maps
+# stay correct regardless of which audio/webcam flags were passed.
 args=(-y -hide_banner -loglevel warning)
-# Video: x11grab on :0
 args+=(-f x11grab -framerate 30 -video_size "$GEO" -i "${DISPLAY:-:0}")
+
+next_idx=1
+desktop_idx=""
+mic_idx=""
+webcam_idx=""
+
 # Optional desktop audio (PulseAudio default monitor)
 if [ "$WITH_DESKTOP" = 1 ]; then
     monitor=$(pactl get-default-sink).monitor
+    desktop_idx=$next_idx
     args+=(-f pulse -i "$monitor")
+    next_idx=$((next_idx + 1))
 fi
 # Optional microphone (PulseAudio default source)
 if [ "$WITH_MIC" = 1 ]; then
+    mic_idx=$next_idx
     args+=(-f pulse -i "$(pactl get-default-source)")
+    next_idx=$((next_idx + 1))
 fi
 # Optional webcam overlay (bottom-right, 320x240)
 if [ "$WITH_WEBCAM" = 1 ]; then
+    webcam_idx=$next_idx
     args+=(-f v4l2 -framerate 30 -video_size 320x240 -i "$WEBCAM_DEV")
-    # Filter graph: scale webcam, overlay on screen
-    args+=(-filter_complex "[1:v]scale=320:240[cam];[0:v][cam]overlay=W-w-20:H-h-20")
+    next_idx=$((next_idx + 1))
 fi
 
-# Audio mixing if both desktop+mic
-if [ "$WITH_DESKTOP" = 1 ] && [ "$WITH_MIC" = 1 ]; then
-    args+=(-filter_complex "[1:a][2:a]amix=inputs=2[a]" -map 0:v -map "[a]")
+filters=()
+video_map="0:v"
+if [ -n "$webcam_idx" ]; then
+    filters+=("[${webcam_idx}:v]scale=320:240[cam]")
+    filters+=("[0:v][cam]overlay=W-w-20:H-h-20[vout]")
+    video_map="[vout]"
+fi
+
+audio_map=""
+if [ -n "$desktop_idx" ] && [ -n "$mic_idx" ]; then
+    filters+=("[${desktop_idx}:a][${mic_idx}:a]amix=inputs=2[aout]")
+    audio_map="[aout]"
+elif [ -n "$desktop_idx" ]; then
+    audio_map="${desktop_idx}:a"
+elif [ -n "$mic_idx" ]; then
+    audio_map="${mic_idx}:a"
+fi
+
+if [ "${#filters[@]}" -gt 0 ]; then
+    joined=""
+    for f in "${filters[@]}"; do
+        joined="${joined:+$joined;}$f"
+    done
+    args+=(-filter_complex "$joined")
+fi
+args+=(-map "$video_map")
+if [ -n "$audio_map" ]; then
+    args+=(-map "$audio_map")
 fi
 
 args+=(-c:v libx264 -preset veryfast -pix_fmt yuv420p -movflags +faststart "$OUT")

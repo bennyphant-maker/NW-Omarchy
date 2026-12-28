@@ -45,5 +45,10 @@ else
     if [ -f "$NW_OMARCHY_STATE/version" ]; then
         echo "==> version:  $(cat "$NW_OMARCHY_STATE/version")"
     fi
-    echo "==> log out and pick 'nw-bspwm' from the SDDM session menu on next login."
+    if [ -f /etc/greetd/config.toml ]; then
+        echo "==> log out, switch autologin with: sudo nw-omarchy-use-session bspwm"
+        echo "    (then reboot; sudo nw-omarchy-use-session hyprland switches back)"
+    else
+        echo "==> log out and pick 'nw-bspwm' from the SDDM session menu on next login."
+    fi
 fi

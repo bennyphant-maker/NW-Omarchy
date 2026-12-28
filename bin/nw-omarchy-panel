@@ -225,6 +225,9 @@ class Panel(Gtk.Window):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
         self.set_title(PANEL_CLASS)
         self.set_name(PANEL_CLASS)
+        # GTK leaves WM_CLASS class capitalized/empty unless pinned; bspwm's
+        # case-sensitive rule uses lowercase PANEL_CLASS.
+        self.set_wmclass(PANEL_CLASS, PANEL_CLASS)
         self.get_style_context().add_class(PANEL_CLASS)
         self.set_decorated(False)
         self.set_resizable(False)
@@ -268,6 +271,18 @@ class Panel(Gtk.Window):
     # -- lifecycle ---------------------------------------------------------
     def _quit(self):
         Gtk.main_quit()
+
+    def _sync_switch(self, switch, handler_id, value):
+        """Set a Gtk.Switch without firing its user handler."""
+        blocked = False
+        if handler_id is not None:
+            switch.handler_block(handler_id)
+            blocked = True
+        try:
+            switch.set_active(bool(value))
+        finally:
+            if blocked:
+                switch.handler_unblock(handler_id)
 
     def _key(self, _w, ev):
         if ev.keyval == Gdk.KEY_Escape:
@@ -507,7 +522,7 @@ class PowerPanel(Panel):
         self.lim_label = label("Charge limit", "stat-label")
         self.lim_switch = Gtk.Switch()
         self.lim_switch.set_valign(Gtk.Align.CENTER)
-        self.lim_switch.connect("state-set", self._toggle_limit)
+        self._lim_switch_h = self.lim_switch.connect("state-set", self._toggle_limit)
         lim_row.pack_start(self.lim_label, True, True, 0)
         lim_row.pack_end(self.lim_switch, False, False, 0)
         self.saver_box.pack_start(lim_row, False, False, 0)
@@ -516,7 +531,7 @@ class PowerPanel(Panel):
                             True, True, 0)
         self.once_switch = Gtk.Switch()
         self.once_switch.set_valign(Gtk.Align.CENTER)
-        self.once_switch.connect("state-set", self._toggle_once)
+        self._once_switch_h = self.once_switch.connect("state-set", self._toggle_once)
         once_row.pack_end(self.once_switch, False, False, 0)
         self.saver_box.pack_start(once_row, False, False, 4)
 
@@ -552,12 +567,12 @@ class PowerPanel(Panel):
     def _toggle_limit(self, _sw, state):
         spawn(["omarchy-battery-limit", "on" if state else "off"])
         GLib.timeout_add(600, lambda: (self._refresh(), False)[1])
-        return True
+        return False
 
     def _toggle_once(self, _sw, state):
         spawn(["omarchy-battery-limit", "once" if state else "on"])
         GLib.timeout_add(600, lambda: (self._refresh(), False)[1])
-        return True
+        return False
 
     # -- chart ---------------------------------------------------------------
     def _draw_chart(self, area, cr):
@@ -676,8 +691,9 @@ class PowerPanel(Panel):
             limit_on = s.get("limit_state") in ("on", "once")
             end = s.get("limit_end", "80")
             self.lim_label.set_text(f"Charge to only {end}%")
-            self.lim_switch.set_active(limit_on)
-            self.once_switch.set_active(s.get("limit_state") == "once")
+            self._sync_switch(self.lim_switch, self._lim_switch_h, limit_on)
+            self._sync_switch(self.once_switch, self._once_switch_h,
+                              s.get("limit_state") == "once")
 
         # power profiles
         profiles = {}
@@ -737,17 +753,82 @@ def wifi_icon(sig):
     return "󰤨"
 
 
-def dns_current():
+def _nm_global_dns():
     try:
-        with open("/etc/resolv.conf") as f:
-            txt = f.read()
+        with open("/etc/NetworkManager/conf.d/20-omarchy-dns.conf") as f:
+            lines = f.read().splitlines()
     except OSError:
+        return ""
+    in_default = False
+    for line in lines:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s == "[global-dns-domain-*]":
+            in_default = True
+            continue
+        if s.startswith("["):
+            in_default = False
+            continue
+        if in_default and re.match(r"^servers\s*=", s):
+            return s.split("=", 1)[1].strip()
+    return ""
+
+
+def _resolved_dns():
+    try:
+        with open("/etc/systemd/resolved.conf") as f:
+            for line in f:
+                s = line.strip()
+                if s.startswith("#") or not s:
+                    continue
+                if re.match(r"^DNS\s*=", s):
+                    return s.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def dns_current():
+    """Mirror omarchy-dns's provider detection (NM global-dns / resolved)."""
+    dns = _nm_global_dns()
+    if not re.sub(r"[\s,]", "", dns):
+        dns = _resolved_dns()
+    compact = re.sub(r"[\s,]", "", dns)
+    if not compact:
         return "DHCP"
-    if "1.1.1.1" in txt:
+    if any(tok in dns for tok in ("cloudflare-dns.com", "1.1.1.1",
+                                  "2606:4700:4700::1111")):
         return "Cloudflare"
-    if "8.8.8.8" in txt or "8.8.4.4" in txt:
+    if any(tok in dns for tok in ("dns.google", "8.8.8.8", "8.8.4.4",
+                                  "2001:4860:4860::8888")):
         return "Google"
-    return "DHCP"
+    if any(tok in dns for tok in ("dns.alidns.com", "223.5.5.5",
+                                  "2400:3200::1")):
+        return "AliDNS"
+    return "Custom"
+
+
+def nmcli_split_terse(line):
+    """Split nmcli -t output, unescaping `\\:` and `\\\\` into real fields."""
+    fields = []
+    cur = []
+    esc = False
+    for ch in line:
+        if esc:
+            cur.append(ch)
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            fields.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    if esc:
+        cur.append("\\")
+    fields.append("".join(cur))
+    return fields
 
 
 class NetworkPanel(Panel):
@@ -879,7 +960,7 @@ class NetworkPanel(Panel):
                          "device", "wifi", "list")
         nets = {}
         for line in lines:
-            parts = line.rsplit(":", 3)  # SSID may contain colons
+            parts = nmcli_split_terse(line)
             if len(parts) != 4:
                 continue
             ssid, active, sig, sec = parts
@@ -898,8 +979,9 @@ class NetworkPanel(Panel):
         known = set()
         for line in sh_lines("nmcli", "-t", "-f", "TYPE,NAME",
                              "connection", "show"):
-            if line.startswith("802-11-wireless:"):
-                known.add(line.split(":", 1)[1])
+            parts = nmcli_split_terse(line)
+            if len(parts) == 2 and parts[0] == "802-11-wireless":
+                known.add(parts[1])
         return nets, known
 
     # -- refresh ----------------------------------------------------------------
@@ -1053,7 +1135,9 @@ class NetworkPanel(Panel):
         if not pw or not ssid:
             return
         self.prompt_ssid = None
+        self.list_sig = None
         self._connect(ssid, pw)
+        self._refresh()
 
     def _prompt_cancel(self):
         self.prompt_ssid = None
@@ -1138,7 +1222,7 @@ class AudioPanel(Panel):
         col.pack_start(self.hero_caption, False, False, 0)
         self.mute_switch = Gtk.Switch()
         self.mute_switch.set_valign(Gtk.Align.CENTER)
-        self.mute_switch.connect("state-set", self._toggle_mute)
+        self._mute_switch_h = self.mute_switch.connect("state-set", self._toggle_mute)
         hero.pack_start(self.hero_icon, False, False, 0)
         hero.pack_start(col, True, True, 0)
         hero.pack_end(self.mute_switch, False, False, 0)
@@ -1180,6 +1264,8 @@ class AudioPanel(Panel):
         self.app_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.apps_scroller.add(self.app_box)
         self._sig = {}
+        self._app_widgets = {}
+        self._app_drag_idx = None
 
     def _make_scale(self, setter):
         sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 150, 1)
@@ -1198,7 +1284,7 @@ class AudioPanel(Panel):
     # -- interactions ------------------------------------------------------
     def _toggle_mute(self, _sw, state):
         sh("pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if state else "0")
-        return True
+        return False
 
     def _set_out_vol(self, v):
         sh("pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{int(v)}%")
@@ -1216,6 +1302,9 @@ class AudioPanel(Panel):
 
     def _set_app_vol(self, idx, v):
         sh("pactl", "set-sink-input-volume", str(idx), f"{int(v)}%")
+
+    def _on_app_value(self, idx, scale):
+        self._set_app_vol(idx, scale.get_value())
 
     def _toggle_app_mute(self, idx, muted):
         sh("pactl", "set-sink-input-mute", str(idx), "1" if muted else "0")
@@ -1242,7 +1331,7 @@ class AudioPanel(Panel):
             f"<span size='22000'>{'󰝶' if muted else '󰓃'}</span>")
         self.hero_caption.set_text(mood(vol, muted).upper())
         self._suppress_scale = True
-        self.mute_switch.set_active(muted)
+        self._sync_switch(self.mute_switch, self._mute_switch_h, muted)
         if not self._dragging:
             self.out_scale.set_value(vol)
         self.out_pct.set_text(f"{vol}%")
@@ -1314,14 +1403,18 @@ class AudioPanel(Panel):
         # application streams
         sink_desc = {s["name"]: clean_device_label(s.get("description"),
                                                    s.get("name")) for s in sinks}
+        # Volume is NOT part of the rebuild signature: dragging a slider must
+        # not clear_box() the widget under the pointer. Percent labels and
+        # slider positions are updated in place below.
         sig_apps = json.dumps(
             [[i["index"],
               (i.get("properties") or {}).get("application.name", ""),
-              i.get("mute"), vol_percent(i.get("volume")), i.get("sink")]
+              i.get("mute"), i.get("sink")]
              for i in inputs])
         if sig_apps != self._sig.get("apps"):
             self._sig["apps"] = sig_apps
             clear_box(self.app_box)
+            self._app_widgets = {}
             if not inputs:
                 self.app_box.pack_start(
                     label("No playing applications", "row-caption"),
@@ -1338,7 +1431,7 @@ class AudioPanel(Panel):
                 mb.get_style_context().add_class("flat-btn")
                 mb.add(label("󰝟" if i.get("mute") else "󰕾", "row-icon"))
                 mb.connect("clicked", lambda _b, idx=i["index"],
-                           m=i.get("mute"): self._toggle_app_mute(idx, m))
+                           m=i.get("mute"): self._toggle_app_mute(idx, not m))
                 row.pack_start(mb, False, False, 0)
                 col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
                 col.pack_start(name_label(app, "row-name", 24), False, False, 0)
@@ -1348,20 +1441,41 @@ class AudioPanel(Panel):
                                    False, False, 0)
                 row.pack_start(col, True, True, 0)
                 av = vol_percent(i.get("volume"))
-                row.pack_end(label(f"{av}%", "section-pct"), False, False, 0)
+                pct_lbl = label(f"{av}%", "section-pct")
+                row.pack_end(pct_lbl, False, False, 0)
                 sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,
                                               0, 150, 1)
                 sc.set_draw_value(False)
                 sc.set_value(av)
                 sc.get_style_context().add_class("panel-scale")
                 sc.set_size_request(90, -1)
-                sc.connect("value-changed",
-                           lambda s2, idx=i["index"]:
-                           self._set_app_vol(idx, s2.get_value()))
+                sc.connect("button-press-event",
+                           lambda *_, idx=i["index"]:
+                           (setattr(self, "_app_drag_idx", idx), True)[1])
+                sc.connect("button-release-event",
+                           lambda *_: (setattr(self, "_app_drag_idx", None), True)[1])
+                hid = sc.connect("value-changed",
+                                 lambda s2, idx=i["index"]:
+                                 self._on_app_value(idx, s2))
+                self._app_widgets[i["index"]] = (pct_lbl, sc, hid)
                 row.pack_end(sc, False, False, 0)
                 self.app_box.pack_start(row, False, False, 0)
             self.app_box.show_all()
             fit_scroller(self.apps_scroller)
+
+        for i in inputs:
+            w = self._app_widgets.get(i["index"])
+            if not w:
+                continue
+            pct_lbl, sc, hid = w
+            av = vol_percent(i.get("volume"))
+            pct_lbl.set_text(f"{av}%")
+            if self._app_drag_idx != i["index"]:
+                sc.handler_block(hid)
+                try:
+                    sc.set_value(av)
+                finally:
+                    sc.handler_unblock(hid)
         return False
 
 
@@ -1397,7 +1511,7 @@ class BluetoothPanel(Panel):
         col.pack_start(self.hero_caption, False, False, 0)
         self.power_switch = Gtk.Switch()
         self.power_switch.set_valign(Gtk.Align.CENTER)
-        self.power_switch.connect("state-set", self._toggle_power)
+        self._power_switch_h = self.power_switch.connect("state-set", self._toggle_power)
         hero.pack_start(self.hero_icon, False, False, 0)
         hero.pack_start(col, True, True, 0)
         hero.pack_end(self.power_switch, False, False, 0)
@@ -1414,13 +1528,19 @@ class BluetoothPanel(Panel):
         self.list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.scroller.add(self.list_box)
         self._sig = None
-        self.connect("destroy", lambda *_: sh("bluetoothctl", "scan", "off"))
+        self._scan_stopped = False
         spawn(["bluetoothctl", "scan", "on"])
+
+    def _quit(self):
+        if not self._scan_stopped:
+            self._scan_stopped = True
+            sh("bluetoothctl", "scan", "off")
+        super()._quit()
 
     def _toggle_power(self, _sw, state):
         spawn(["bluetoothctl", "power", "on" if state else "off"])
         GLib.timeout_add(800, lambda: (self._refresh(), False)[1])
-        return True
+        return False
 
     def _click(self, mac, connected):
         if connected:
@@ -1469,7 +1589,7 @@ class BluetoothPanel(Panel):
         self.hero_icon.set_markup(
             f"<span size='22000'>{'󰂯' if powered else '󰂲'}</span>")
         self.hero_caption.set_text("TURNED ON" if powered else "TURNED OFF")
-        self.power_switch.set_active(powered)
+        self._sync_switch(self.power_switch, self._power_switch_h, powered)
         if not powered:
             return False
         devices.sort(key=lambda d: (not d.get("connected"),
@@ -1669,7 +1789,7 @@ class ClockPanel(Panel):
         import calendar
         now = datetime.now()
         self.hero_date.set_markup(
-            f"<span size='4000' weight='bold'>{now.strftime('%b ')}"
+            f"<span size='40000' weight='bold'>{now.strftime('%b ')}"
             f"{now.day}</span>")
         doy = now.timetuple().tm_yday
         days = 366 if calendar.isleap(now.year) else 365
@@ -1698,7 +1818,10 @@ class ClockPanel(Panel):
         cal = calendar.Calendar(firstweekday=ws)
         weeks = cal.monthdatescalendar(y, m)
         for r, week in enumerate(weeks[:6]):
-            iso = week[0].isocalendar()
+            # On a Sunday-start row the first cell is Sunday (previous ISO
+            # week); the Monday cell carries the ISO week of the row's Mon-Sat.
+            ref = week[1] if ws == 1 else week[0]
+            iso = ref.isocalendar()
             wn = label(str(iso[1]), "clock-weeknum")
             wn.set_size_request(30, -1)
             self.grid.attach(wn, 0, r + 1, 1, 1)
@@ -1858,7 +1981,7 @@ def main():
         f.write(str(os.getpid()))
 
     # keep the popup floating + on every desktop
-    sh("bspc", "rule", "-a", PANEL_CLASS, "state=floating", "sticky=on")
+    sh("bspc", "rule", "-a", PANEL_CLASS, "-o", "state=floating", "sticky=on")
 
     css = Gtk.CssProvider()
     css.load_from_data(css_for(theme_colors()).encode())

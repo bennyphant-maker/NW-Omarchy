@@ -37,10 +37,21 @@ run() {
     fi
 }
 
-# Idempotent: if our path is already in the file, just record + return.
+# Idempotent: if our path is already in the file, leave it alone. If we
+# previously tracked this file, the manifest already has the backup; a
+# pre-existing user file we never modified must not become an untracked
+# `file ... -` entry (uninstall would delete the user's config).
 if grep -qF "$NW_KEYBINDS" "$ALACRITTY_CFG"; then
     echo "  up-to-date: $ALACRITTY_CFG"
-    run nw-omarchy-track record file "$ALACRITTY_CFG"
+    exit 0
+fi
+
+# Only patch the single-line `general.import = [ ... ]` form. Check before
+# taking a backup so the fallback path leaves zero files behind.
+if ! grep -qE '^general\.import[[:space:]]*=[[:space:]]*\[[^][]*\][[:space:]]*$' "$ALACRITTY_CFG"; then
+    echo "alacritty: general.import in $ALACRITTY_CFG isn't on a single line we can patch."
+    echo "           Add this entry to your general.import array manually:"
+    echo "             \"$NW_KEYBINDS\""
     exit 0
 fi
 
@@ -48,28 +59,40 @@ fi
 ts="$(date +%Y%m%d-%H%M%S)"
 sanitized="${ALACRITTY_CFG#/}"; sanitized="${sanitized//\//_}"
 BACKUP="$NW_OMARCHY_STATE/backups/${sanitized}.${ts}"
-mkdir -p "$NW_OMARCHY_STATE/backups"
+[ -d "$NW_OMARCHY_STATE/backups" ] || run mkdir -p "$NW_OMARCHY_STATE/backups"
 run cp -a "$ALACRITTY_CFG" "$BACKUP"
 
-# Single-line import detection: `general.import = [ ... ]` on one line.
-if grep -qE '^general\.import[[:space:]]*=[[:space:]]*\[[^][]*\][[:space:]]*$' "$ALACRITTY_CFG"; then
-    # Insert our path before the closing `]` of the array, separated by `, `.
-    if [ "$DRY_RUN" = "1" ]; then
-        printf '[dry] sed -i -E ...append %q to general.import in %q\n' "$NW_KEYBINDS" "$ALACRITTY_CFG"
-    else
-        sed -i -E "s|^(general\.import[[:space:]]*=[[:space:]]*\[[^][]*)\][[:space:]]*$|\1, \"$NW_KEYBINDS\" ]|" "$ALACRITTY_CFG"
-    fi
-    run nw-omarchy-track record file "$ALACRITTY_CFG" "$BACKUP"
-    echo "alacritty: appended override path to general.import."
-    exit 0
+# TOML-escape our path (backslashes, quotes) and append to the array while
+# preserving valid syntax for empty `[]` and trailing-comma arrays.
+path_esc="${NW_KEYBINDS//\\/\\\\}"
+path_esc="${path_esc//\"/\\\"}"
+if [ "$DRY_RUN" = "1" ]; then
+    printf '[dry] append %q to general.import in %q\n' "$NW_KEYBINDS" "$ALACRITTY_CFG"
+else
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    awk -v p="$path_esc" '
+        /^general\.import[[:space:]]*=[[:space:]]*\[/ {
+            line = $0
+            sub(/^general\.import[[:space:]]*=[[:space:]]*\[/, "", line)
+            sub(/\][[:space:]]*$/, "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            if (line == "") {
+                out = "\"" p "\""
+            } else if (line ~ /,$/) {
+                out = line " \"" p "\""
+            } else {
+                out = line ", \"" p "\""
+            }
+            print "general.import = [ " out " ]"
+            next
+        }
+        { print }
+    ' "$ALACRITTY_CFG" > "$tmp"
+    cat "$tmp" > "$ALACRITTY_CFG"   # preserve ownership/permissions
+    rm -f "$tmp"
+    trap - EXIT
 fi
-
-# Fallback: import isn't in a form we recognise. Don't munge — restore and instruct.
-echo "alacritty: general.import in $ALACRITTY_CFG isn't on a single line we can patch."
-echo "           Add this entry to your general.import array manually:"
-echo "             \"$NW_KEYBINDS\""
-echo "           (Backup at $BACKUP if you want to compare.)"
-# The backup was made before we did anything destructive, so leaving the
-# file untouched here is safe — no need to restore.
-run nw-omarchy-track record file "$BACKUP"   # at least track the backup so uninstall cleans it
+run nw-omarchy-track record file "$ALACRITTY_CFG" "$BACKUP"
+echo "alacritty: appended override path to general.import."
 exit 0

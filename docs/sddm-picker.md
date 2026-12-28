@@ -45,7 +45,27 @@ matters when upgrading an Omarchy 3 machine: leftover `/usr/share/sddm/themes/om
 files or an unused `sddm` package must not outrank the greetd session Omarchy 4
 is running, which would install the SDDM theme instead of `nw-omarchy-use-session`.
 
-### Why the `zz-` prefix matters
+### Omarchy 4 / greetd: `nw-omarchy-use-session`
+
+Omarchy 4 replaced SDDM with greetd; its greeter has no session picker and
+autologins into Hyprland. On that layout the install step does **not** touch
+SDDM. Instead it symlinks `nw-omarchy-use-session` into `/usr/local/bin/`
+(recorded in the manifest), and the CLI rewrites `[initial_session]` in
+`/etc/greetd/config.toml` (backing it up and tracking the config in the
+manifest):
+
+```bash
+sudo nw-omarchy-use-session bspwm      # boot into nw-bspwm (X11)
+sudo nw-omarchy-use-session hyprland   # boot back into Omarchy/Hyprland
+nw-omarchy-use-session status          # show current autologin command/user
+```
+
+The rewrite preserves the rest of `config.toml`, updates both `command` and
+`user`, and takes effect on next boot. On greetd,
+`nw-omarchy-sddm-picker disable --apply` removes the CLI symlink; it does not
+change the current autologin target.
+
+## Why the `zz-` prefix matters
 
 SDDM merges every `*.conf` in `/etc/sddm.conf.d/` in **lexical order, last
 writer wins**. Omarchy ships a non-prefixed `autologin.conf` that carries

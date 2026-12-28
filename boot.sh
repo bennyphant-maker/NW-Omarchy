@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-REPO_URL='https://github.com/akitaonrails/NW-Omarchy'
+REPO_URL="${NW_OMARCHY_REPO_URL:-https://github.com/akitaonrails/NW-Omarchy}"
 TARGET="$HOME/.local/share/nw-omarchy"
 auto_yes=0
 
@@ -94,11 +94,13 @@ if [ "$auto_yes" = 0 ]; then
 This will:
   - clone $REPO_URL to $TARGET
   - install bspwm + picom v13 + polybar + sxhkd + rofi + dunst (and helpers)
-  - register an SDDM session entry called "nw-bspwm"
+  - register an SDDM session entry called "nw-bspwm" (or the greetd
+    session CLI on Omarchy 4)
   - swap xorg-server for XLibre (system-wide, requires sudo)
 
-Your existing omarchy / hyprland session is untouched — both sessions will
-appear in SDDM after install. Reboot picks one or the other.
+Your existing omarchy / hyprland session is untouched — on SDDM both
+sessions appear in the session menu; on Omarchy 4/greetd switch autologin
+with `sudo nw-omarchy-use-session bspwm|hyprland`.
 
 Manual revert if you change your mind later:
   sudo pacman -S xorg-server xorg-server-common xf86-input-libinput
@@ -116,16 +118,20 @@ fi
 # Tag-based deployment so users land on a known-good release rather
 # than HEAD of master. Falls back to default branch only if the repo
 # has no v* tags yet (pre-1.0 emergency).
+# awk consumes the whole stream (no head/SIGPIPE under pipefail); || true keeps
+# an offline/remote error from aborting before the fallback branch.
 LATEST_TAG=$(git ls-remote --tags --refs --sort='-v:refname' "$REPO_URL" 'v*' 2>/dev/null \
-    | head -1 | awk '{print $2}' | sed 's|refs/tags/||')
+    | awk 'NR==1 {print $2}' | sed 's|refs/tags/||') || LATEST_TAG=""
 
 if [ -d "$TARGET/.git" ]; then
     echo
     bold "==> updating existing nw-omarchy clone"
-    git -C "$TARGET" fetch --tags --quiet
-    if [ -n "$LATEST_TAG" ]; then
+    git -C "$TARGET" fetch --tags --quiet "$REPO_URL"
+    if [ -n "$LATEST_TAG" ] && git -C "$TARGET" merge-base --is-ancestor HEAD "$LATEST_TAG" 2>/dev/null; then
         git -C "$TARGET" checkout --quiet "$LATEST_TAG"
         echo "    checked out $LATEST_TAG"
+    elif [ -n "$LATEST_TAG" ]; then
+        echo "    keeping current checkout (branch has commits not in $LATEST_TAG)"
     else
         git -C "$TARGET" pull --ff-only
     fi
@@ -155,8 +161,9 @@ green "==> nw-omarchy installed."
 cat <<EOF
 
 Next steps:
-  1. Reboot.
-  2. At the SDDM login screen, pick the "nw-bspwm" session.
+  1. On Omarchy 4 (greetd): sudo nw-omarchy-use-session bspwm
+     On Omarchy 3 (SDDM): you'll see "nw-bspwm" in the session menu.
+  2. Reboot.
   3. After login, super+space opens the launcher; super+k shows all keybindings.
 
 Documentation: $TARGET/docs/README.md

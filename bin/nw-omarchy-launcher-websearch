@@ -20,6 +20,10 @@ query=$(printf '' | rofi -dmenu -p "Web search" \
 
 # URL-encode (pure bash, no jq / python dependency)
 encode() {
+    # LC_ALL=C makes ${#s}/${s:i:1}/printf operate on raw UTF-8 bytes, so
+    # non-ASCII queries become valid %XX byte escapes (e.g. cafÃ© -> caf%C3%A9)
+    # instead of encoding the Unicode code point as a single byte.
+    local LC_ALL=C
     local s=$1 i char enc=""
     for ((i=0; i<${#s}; i++)); do
         char="${s:i:1}"

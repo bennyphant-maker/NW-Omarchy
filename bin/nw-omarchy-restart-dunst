@@ -1,3 +1,7 @@
 #!/usr/bin/env bash
 # Reload dunst config (parity with omarchy-restart-mako → makoctl reload).
+# SIGUSR2 pauses/unpauses notifications; dunstctl reload is the real reload.
+if command -v dunstctl >/dev/null 2>&1; then
+    exec dunstctl reload
+fi
 exec killall -SIGUSR2 dunst

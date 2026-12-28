@@ -14,8 +14,8 @@ XLibre is the project's X server target (a maintained `xorg-server` fork). It co
 |---|---|
 | ![App launcher (super+space) — full drun with icons](docs/screenshots/launcher-drun.png) | ![Pinned-apps cheat-sheet (super+shift+space) — chord shown next to each binding](docs/screenshots/launcher-cheatsheet.png) |
 | **`super + space`** — full drun launcher (every `.desktop` on the system, with icons) | **`super + shift + space`** — pinned-apps cheat-sheet, chord shown next to each binding |
-| ![omarchy system menu (super+alt+space)](docs/screenshots/system-menu.png) | ![Wifi TUI (super+ctrl+w → impala)](docs/screenshots/wifi-tui.png) |
-| **`super + alt + space`** — 1:1 port of the omarchy system menu | **`super + ctrl + w`** — impala wifi TUI as a floating overlay (one of the per-app TUI bindings) |
+| ![omarchy system menu (super+alt+space)](docs/screenshots/system-menu.png) | ![Wifi picker (super+ctrl+w)](docs/screenshots/wifi-tui.png) |
+| **`super + alt + space`** — 1:1 port of the omarchy system menu | **`super + ctrl + w`** — nmcli-backed rofi Wi-Fi picker with password prompt |
 
 ### Themes — every omarchy theme works as-is
 
@@ -30,7 +30,7 @@ nw-omarchy plugs into omarchy's existing `omarchy-theme-set` pipeline: bspwm bor
 
 ## What this is not
 
-- A replacement for Omarchy. Hyprland keeps working. Pick your session at SDDM.
+- A replacement for Omarchy. Hyprland keeps working. Pick your session at the login manager (SDDM session selector on Omarchy 3; on Omarchy 4 the greeter autologins, so switch with `sudo nw-omarchy-use-session bspwm` / `hyprland`).
 - A fork. Nothing under `~/.local/share/omarchy/` is modified.
 - Magic. Wayland-only features (real GPU compositing, native fractional scaling) don't come back; we approximate.
 
@@ -46,7 +46,7 @@ Pre-flights Arch + omarchy + git, clones to `~/.local/share/nw-omarchy`, and run
 curl -fsSL https://raw.githubusercontent.com/akitaonrails/NW-Omarchy/master/boot.sh | bash -s -- --yes
 ```
 
-Reboot when it finishes, then pick `nw-bspwm` from the SDDM session selector.
+Reboot when it finishes. On Omarchy 3 / SDDM, pick `nw-bspwm` from the session selector. On Omarchy 4 / greetd, run `sudo nw-omarchy-use-session bspwm` once and reboot; `sudo nw-omarchy-use-session hyprland` switches back.
 
 ## Bootstrap (from a clone)
 
@@ -56,7 +56,7 @@ cd ~/.local/share/nw-omarchy
 ./install.sh --apply   # bspwm session + picom v13 + XLibre swap, in one shot
 ```
 
-Reboot, then pick `nw-bspwm` from the SDDM session selector on next login.
+Reboot, then pick `nw-bspwm` from the SDDM session selector on next login (Omarchy 4 / greetd: `sudo nw-omarchy-use-session bspwm`, then reboot).
 
 > Pre-1.0: `install.sh --apply` is the canonical path to the latest target state from any starting point. Idempotent — safe to re-run after pulling repo updates. Post-1.0 we'll add proper upgrade migrations.
 
@@ -66,7 +66,7 @@ Reboot, then pick `nw-bspwm` from the SDDM session selector on next login.
 ~/.local/share/nw-omarchy/uninstall.sh --apply
 ```
 
-Reads `~/.local/state/nw-omarchy/manifest.tsv` and undoes everything: removes only packages it installed, restores backed-up configs, deletes the SDDM session entry, wipes state.
+Reads `$NW_OMARCHY_STATE/manifest.tsv` (default `~/.local/state/nw-omarchy/manifest.tsv`) and undoes everything: removes only packages it installed, restores backed-up configs, reinstalls packages the install displaced (e.g. `xorg-server` + drivers after the XLibre swap), removes signing keys it trusted, deletes the session entry, wipes state.
 
 ## Status / introspection
 
@@ -85,8 +85,8 @@ nw-omarchy-upgrade           # yay -Syu, fetch new tag, run migrations, install
 The script:
 
 1. Runs `yay -Syu --noconfirm` (or `pacman -Syu` if yay isn't installed) for the system packages.
-2. Compares the local installed tag against the latest `v*` tag on the remote.
-3. If a new tag is available: `git fetch && git checkout v<latest>`, runs every `migrations/<v>.sh` between current and latest in version-sort order, then `install.sh --apply`, then writes the new version to `~/.local/state/nw-omarchy/version`.
+2. Compares the installed version stamp against the latest `v*` tag on the remote. State lives in `$NW_OMARCHY_STATE` (default `~/.local/state/nw-omarchy`), checkout in `$NW_OMARCHY_PATH` (default `~/.local/share/nw-omarchy`), remote in `$NW_OMARCHY_REPO_URL` (default upstream).
+3. If a new tag is available: fetches it and refuses to check out a tag that does not contain the current checkout (so a fork/local branch with extra commits is never silently replaced), checks out `v<latest>`, runs every `migrations/<v>.sh` between current and latest in version-sort order, runs `install.sh --apply` to converge state, and writes the version stamp. Even when already on the latest tag, `install.sh --apply` still runs to converge state.
 
 Pass `--no-pacman` to skip the system upgrade and only update nw-omarchy. Pass `--yes` to skip confirmation prompts.
 
@@ -108,7 +108,7 @@ Pass `--no-pacman` to skip the system upgrade and only update nw-omarchy. Pass `
 | `install/*.sh` | Idempotent install steps; each calls `nw-omarchy-track` |
 | `migrations/*.sh` | Versioned upgrade steps run by `nw-omarchy-upgrade`. See `migrations/README.md`. |
 | `default/{bspwm,sxhkd,picom,polybar,rofi,xinit}/` | Configs symlinked into `~/.config` |
-| `default/xsessions/nw-bspwm.desktop` | The SDDM session file |
+| `default/xsessions/nw-bspwm.desktop` | The X11 session desktop entry (SDDM selector / xsessions) |
 | `packages/nw-omarchy.packages` | Pacman/AUR package list |
 | `docs/` | The "what worked" docs (omarchy-style) |
 | `VERSION` / `LICENSE` | Release version (one line, semver) and GPLv3 license text |
@@ -125,12 +125,13 @@ Pass `--no-pacman` to skip the system upgrade and only update nw-omarchy. Pass `
 Install actions are recorded in `~/.local/state/nw-omarchy/`:
 
 ```
-manifest.tsv     # one row per action: pkg | pkg-skip | file | symlink | dir
+manifest.tsv     # one row per action: pkg | pkg-skip | pkg-removed | file | symlink | dir | xsession | pacman-key
 backups/         # files we displaced
 install.log      # last install run output
+version          # installed release stamp (written by install/upgrade)
 ```
 
-Uninstall replays this in reverse. Lose the state dir → uninstall becomes manual; back it up if you care.
+Set `NW_OMARCHY_STATE` to relocate the state directory; install, track, uninstall, upgrade, doctor and `nw-omarchy-use-session` all honour it. Uninstall replays the manifest in reverse. Lose the state dir → uninstall becomes manual; back it up if you care.
 
 ## License
 

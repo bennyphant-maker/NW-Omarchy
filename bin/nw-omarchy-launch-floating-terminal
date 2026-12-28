@@ -6,5 +6,7 @@
 
 set -e
 CLASS="org.nw-omarchy.present"
-bspc rule -a "Alacritty:$CLASS" -o state=floating center=on rectangle=900x600+0+0
+# alacritty --class sets BOTH instance and class to $CLASS, so match the
+# class directly (the old Alacritty:$CLASS selector never matched).
+bspc rule -a "$CLASS" -o state=floating center=on rectangle=900x600+0+0
 exec setsid alacritty --class "$CLASS" --title "nw-omarchy" -e bash -c "$*; echo; echo 'Done. Press any key to close.'; read -n 1 -s"

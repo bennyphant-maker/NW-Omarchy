@@ -126,7 +126,7 @@ History is captured by `clipmenud` (autostarted from bspwmrc) via `clipnotify` +
 
 ### Multimedia keys
 
-All native via `pactl`, `brightnessctl`, `playerctl` (in package list). No omarchy helpers needed; works the same on X11.
+All native via `pactl`, `brightnessctl`, `playerctl` (in package list), with nerd-font OSD pills. No omarchy helpers needed; works the same on X11.
 
 ### Touchpad gestures
 
@@ -152,12 +152,12 @@ underneath.
 
 | omarchy helper (Wayland) | nw-omarchy port (X11) | implementation |
 |---|---|---|
-| `omarchy-launch-browser` | `nw-omarchy-launch-browser` | `xdg-settings` + per-browser private flag |
+| `omarchy-launch-browser` | `nw-omarchy-launch-browser` | resolves real default browser via `omarchy-cmd-default-browser` (skipping `omarchy-browser.desktop`), parses quoted `.desktop` Exec, per-browser private flag |
 | `omarchy-launch-or-focus` | `nw-omarchy-launch-or-focus` | `wmctrl -lx` substring match on class/title, then `wmctrl -i -a` to focus |
-| `omarchy-launch-webapp` | `nw-omarchy-launch-webapp` | resolves Chromium-class browser, runs `--app=<url>` |
+| `omarchy-launch-webapp` | `nw-omarchy-launch-webapp` | uses default if Chromium-class, else first installed Chromium-class fallback, runs `--app=<url>` |
 | `omarchy-launch-or-focus-webapp` | `nw-omarchy-launch-or-focus-webapp` | composes the two above |
-| `omarchy-launch-tui` | `nw-omarchy-launch-tui` | `alacritty --class org.nw-omarchy.<cmd> -e <cmd>` |
-| `omarchy-launch-editor` | `nw-omarchy-launch-editor` | `$EDITOR`-aware; TUI editors wrapped in `nw-omarchy-launch-tui` |
+| `omarchy-launch-tui` | `nw-omarchy-launch-tui` | `alacritty --class org.nw-omarchy.<basename> -e <cmd>` (args quoted safely by focus wrapper) |
+| `omarchy-launch-editor` | `nw-omarchy-launch-editor` | `$EDITOR` aware (supports args and absolute paths); TUI editors wrapped in `nw-omarchy-launch-tui` |
 | `omarchy-cmd-terminal-cwd` | `nw-omarchy-cmd-terminal-cwd` | `xdotool getactivewindow getwindowpid` → child shell `/proc/<pid>/cwd` |
 | `omarchy-cmd-screenshot` | `nw-omarchy-cmd-screenshot` | `maim+slop+xclip+notify-send`; modes `region|fullscreen|delayed-fullscreen|smart` |
 | `omarchy-lock-screen` | `nw-omarchy-lock` | i3lock-color (separate script, predates phase 2) |

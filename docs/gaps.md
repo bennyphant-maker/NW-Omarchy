@@ -23,21 +23,21 @@ The 178-helper gap is mostly omarchy's hardware/install/system internals which w
 - **Notifications** — dunst, themed via the same template pipeline as polybar/rofi/bspwm. `super+,` family dismisses (last/all/silence-toggle), parity with omarchy's mako `super+,` chords. Toast actions: clicking the screenshot toast opens the image (mirrors omarchy-cmd-screenshot's `notify-send -A` pattern).
 - **Per-app TUIs** — `super+ctrl+a/b/w/t/h/s` cover audio / bluetooth / wifi / btop / hardware-menu / share-menu via `nw-omarchy-launch-*` and `nw-omarchy-menu`, parity with omarchy's `super+ctrl+letter` family.
 - **Theme integration** — bspwm border / rofi / polybar / dunst regenerate via `omarchy-theme-set-templates` on every theme change. Same path omarchy uses for hypr.
-- **SDDM picker theme** — clone of the omarchy theme with a session selector added
+- **Session switching** — SDDM picker theme on Omarchy 3; `nw-omarchy-use-session` greetd autologin CLI on Omarchy 4
 - **Touchpad gestures** — 3-finger horizontal → workspace switch via `libinput-gestures`
 - **Clipboard manager** — clipmenu (rofi-backed) via `super+ctrl+v`
 - **Lock screen** — i3lock-color, palette pulled from active theme
-- **Floating Setup TUIs** — wiremix / impala / bluetui / fastfetch open as centered floating overlays
-- **Doctor / status** — `nw-omarchy-doctor` lints the live install in 8 categories
+- **Floating Setup TUIs / pickers** — audio, wifi and bluetooth use rofi + pactl/nmcli/bluetoothctl pickers; btop and fastfetch TUIs open as centered floating overlays
+- **Doctor / status** — `nw-omarchy-doctor` lints the live install in 7 sections
 - **Input prefs** — natural-scroll, keyboard repeat 250/40, parity with omarchy's hypr `input.conf`
-- **Idle handling** — xidlehook fires `loginctl lock-session` (→ xss-lock → nw-omarchy-lock) at 10 min. (The 5-min tte terminal-art screensaver was removed 2026-12-21 — buggy per the user; the idle lock is the security-relevant half.)
+- **Idle handling** — xidlehook fires `loginctl lock-session` (→ xss-lock → nw-omarchy-lock) at 10 min. The 5-min tte terminal-art screensaver was removed 2026-12-21 — buggy per the user; the idle lock is the security-relevant half. Toggling idle lock off with `super+ctrl+i` persists across bspwmrc reloads.
 - **Battery notifier** — reuses omarchy's `omarchy-battery-monitor.timer`; bspwmrc starts it on session start
 - **Mic-mute LED** — `nw-omarchy-cmd-mic-mute` flips `platform::micmute` on ThinkPads (no-ops on hardware without the LED)
 - **Update-available indicator** — polybar `module/update` polls `omarchy-update-available` every 10 min; click runs `omarchy-update` in a floating terminal
 - **Calculator in launcher** — `super+ctrl+c` opens rofi calc mode; Enter copies the result to clipboard
 - **Color picker** — `super+Print` runs `xcolor` and copies the hex to clipboard (xcolor is the X11 substitute for hyprpicker)
 - **App launcher icons** — `nw-omarchy-launcher` (super+space) emits the rofi dmenu icon protocol (`\0icon\x1f<name>`) per row; icons resolve through the active icon theme (Papirus / Adwaita). Heuristic class derivation from the binding's command — covers `nw-omarchy-launch-*` helpers and bare commands.
-- **Web search** (`super+slash`) — `nw-omarchy-launcher-websearch` opens a rofi prompt and feeds the URL-encoded query to the default browser via `xdg-open`. Engine override via `NW_OMARCHY_SEARCH_URL` env var (default DuckDuckGo). Replaces walker's `websearch` provider.
+- **Web search** (`super+slash`) — `nw-omarchy-launcher-websearch` opens a rofi prompt and feeds the byte-wise URL-encoded (UTF-8 safe) query to the default browser via `xdg-open`. Engine override via `NW_OMARCHY_SEARCH_URL` env var (default DuckDuckGo). Replaces walker's `websearch` provider.
 - **Picom rules-block config** — migrated off the legacy `shadow-exclude` / `blur-background-exclude` / `opacity-rule` / `rounded-corners-exclude` / `wintypes` family to picom v13's unified `rules = (...)` block. Same visual behaviour, but per-window animations are now suppressible (e.g. for slop/rofi/dunst), which unlocks future work like a direction-aware workspace pan.
 
 ## Intentional drops ⛔
@@ -54,7 +54,7 @@ Wayland-only or out-of-scope, with no useful X11 cousin in our stack:
 | Native fractional scaling | X11 only does integer-per-output |
 | Polybar tooltips on hover | polybar 3.x limitation; right-click is our secondary path |
 | Plymouth boot splash, snapper snapshots, limine theme | Boot/filesystem layer — outside the project scope |
-| Hyprsunset / hypridle (Wayland daemons) | Replaced with redshift / xss-lock |
+| Hyprsunset / hypridle (Wayland daemons) | Replaced with persistent redshift daemon / xss-lock |
 | `super + c` / `super + v` / `super + x` universal clipboard | Couldn't make X11 key synthesis reliable while super was still physically held — see `docs/clipboard.md`. `ctrl + c` / `ctrl + v` / `ctrl + x` work natively; `super + ctrl + v` opens history. |
 | Scratchpad (`super + s` → togglespecialworkspace) | bspwm's marked-node + hidden-flag combo could approximate it but needs a stateful daemon to track the scratch toggle. Niche enough to skip. |
 | Window grouping (`super + g`, `super + alt + arrow`, `super + alt + Tab`) | hypr v2's tabbed/stacked groups have no clean bspwm analog. |

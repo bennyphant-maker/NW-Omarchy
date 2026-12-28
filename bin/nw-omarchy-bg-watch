@@ -19,10 +19,13 @@
 
 set -e
 
-WATCH_DIR="$HOME/.local/state/omarchy/current"
-[ -d "$WATCH_DIR" ] || WATCH_DIR="$HOME/.config/omarchy/current"
-BG_LINK="$WATCH_DIR/background"
-[ -d "$WATCH_DIR" ] || exit 0
+resolve_watch_dir() {
+    if [ -d "$HOME/.local/state/omarchy/current" ]; then
+        printf '%s\n' "$HOME/.local/state/omarchy/current"
+    elif [ -d "$HOME/.config/omarchy/current" ]; then
+        printf '%s\n' "$HOME/.config/omarchy/current"
+    fi
+}
 
 if ! command -v inotifywait >/dev/null 2>&1; then
     echo "nw-omarchy-bg-watch: inotifywait not found (install inotify-tools)" >&2
@@ -36,15 +39,31 @@ apply_bg() {
     feh --no-fehbg --bg-fill "$img" >/dev/null 2>&1 || true
 }
 
-# Apply once at start so the wallpaper is correct right after the
-# watcher launches (covers the case where bspwmrc's initial feh call
-# raced ahead of the symlink being current).
-apply_bg
+# The state dir may not exist yet at session start (Omarchy creates it lazily);
+# wait for it rather than exiting. Re-resolve if the layout changes.
+while :; do
+    WATCH_DIR="$(resolve_watch_dir)"
+    if [ -z "$WATCH_DIR" ]; then
+        sleep 2
+        continue
+    fi
+    BG_LINK="$WATCH_DIR/background"
 
-while inotifywait -qq -e modify -e create -e close_write -e move "$WATCH_DIR" 2>/dev/null; do
-    # Let omarchy-theme-set finish all of its rewrite steps before we
-    # repaint — picking up a half-written symlink would briefly flash
-    # the previous theme's wallpaper.
-    sleep 0.3
+    # Apply once at start so the wallpaper is correct right after the
+    # watcher launches (covers the case where bspwmrc's initial feh call
+    # raced ahead of the symlink being current).
     apply_bg
+
+    while inotifywait -qq -e modify -e create -e close_write -e move -e moved_to "$WATCH_DIR" 2>/dev/null; do
+        # Let omarchy-theme-set finish all of its rewrite steps before we
+        # repaint — picking up a half-written symlink would briefly flash
+        # the previous theme's wallpaper.
+        sleep 0.3
+        apply_bg
+        new_dir="$(resolve_watch_dir)"
+        if [ -n "$new_dir" ] && [ "$new_dir" != "$WATCH_DIR" ]; then
+            break
+        fi
+    done
+    sleep 0.5
 done

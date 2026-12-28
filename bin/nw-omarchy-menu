@@ -4,8 +4,8 @@
 # helper; we use the omarchy-* helpers when they're cross-stack and our
 # nw-omarchy-* equivalents when omarchy's are hyprctl-coupled.
 #
-# Bound to: super + alt + space  (top-level menu)
-#           super + escape         (jump to System submenu)
+# Bound to: super + space   (top-level menu)
+#           super + Escape  (jump to System submenu)
 #
 # A user override file at ~/.config/nw-omarchy/menu.sh (if present) is
 # sourced at the bottom — same extension hook omarchy-menu offers.
@@ -29,6 +29,7 @@ case ":${XDG_DATA_DIRS:-}:" in
 esac
 
 BACK_TO_EXIT=false
+MENU_PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/nw-omarchy-menu-$UID.pid"
 
 back_to() {
     local parent_menu="$1"
@@ -38,10 +39,19 @@ back_to() {
 }
 
 toggle_existing_menu() {
-    if pgrep -f 'rofi -dmenu .*nw-omarchy-menu' >/dev/null; then
-        pkill -f 'rofi -dmenu .*nw-omarchy-menu' 2>/dev/null || true
-        exit 0
+    [ -f "$MENU_PIDFILE" ] || return 0
+    local pid
+    pid=$(cat "$MENU_PIDFILE" 2>/dev/null || true)
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        case "$(cat "/proc/$pid/comm" 2>/dev/null)" in
+            rofi*)
+                kill "$pid" 2>/dev/null || true
+                rm -f "$MENU_PIDFILE"
+                exit 0
+                ;;
+        esac
     fi
+    rm -f "$MENU_PIDFILE"
 }
 
 # Drive the picker. Same surface as omarchy-menu's `menu()` — rofi reads
@@ -79,7 +89,23 @@ menu() {
     args+=(-theme-str "listview { lines: $rows; }")
     args+=(-theme-str "entry { placeholder: \"${prompt}…\"; }")
     args+=(-theme-str "* { font: \"JetBrainsMono Nerd Font Mono ${font_pt}\"; }")
-    echo -e "$options" | rofi "${args[@]}"
+    # Run rofi in the background so we can record its PID and let a second
+    # launcher invocation close the open menu (toggle) instead of stacking.
+    local rofi_pid rc
+    echo -e "$options" | rofi "${args[@]}" &
+    rofi_pid=$!
+    printf '%s\n' "$rofi_pid" >"$MENU_PIDFILE" 2>/dev/null || true
+    wait "$rofi_pid"
+    rc=$?
+    if [ -f "$MENU_PIDFILE" ] && [ "$(cat "$MENU_PIDFILE" 2>/dev/null)" = "$rofi_pid" ]; then
+        rm -f "$MENU_PIDFILE"
+    fi
+    # Killed by a second invocation's toggle (SIGTERM): exit the whole menu
+    # instead of letting the caller's `*)` branch reopen a parent menu.
+    if [ "$rc" -ge 128 ]; then
+        exit 0
+    fi
+    return "$rc"
 }
 
 terminal()         { setsid alacritty --class org.nw-omarchy.terminal "$@" >/dev/null 2>&1 & }
@@ -152,8 +178,13 @@ show_webcam_select_menu() {
         notify-send "No webcam devices found" -u critical -t 3000
         return 1
     fi
-    if ((count == 1)); then echo "$devices" | awk '{print $1}'
-    else menu "Select Webcam" "$devices" | awk '{print $1}'
+    if ((count == 1)); then
+        printf '%s\n' "$devices" | awk '{print $1}'
+    else
+        local choice
+        choice=$(menu "Select Webcam" "$devices") || return 1
+        [ -n "$choice" ] || return 1
+        printf '%s\n' "$choice" | awk '{print $1}'
     fi
 }
 
@@ -162,11 +193,12 @@ show_screenrecord_menu() {
     case $(menu "Screenrecord" $'\uF03D  With no audio\n\uF03D  With desktop audio\n\uF03D  With desktop + microphone audio\n\uF03D  With desktop + microphone audio + webcam') in
         *"With no audio")                                          nw-omarchy-cmd-screenrecord ;;
         *"With desktop audio")                                      nw-omarchy-cmd-screenrecord --with-desktop-audio ;;
-        *"With desktop + microphone audio")                         nw-omarchy-cmd-screenrecord --with-desktop-audio --with-microphone-audio ;;
         *"With desktop + microphone audio + webcam")
             local device; device=$(show_webcam_select_menu) || { back_to show_capture_menu; return; }
+            [ -n "$device" ] || { back_to show_capture_menu; return; }
             nw-omarchy-cmd-screenrecord --with-desktop-audio --with-microphone-audio --with-webcam --webcam-device="$device"
             ;;
+        *"With desktop + microphone audio")                         nw-omarchy-cmd-screenrecord --with-desktop-audio --with-microphone-audio ;;
         *) back_to show_capture_menu ;;
     esac
 }
@@ -176,12 +208,20 @@ show_screenrecord_menu() {
 # the same way omarchy-menu-share does.
 share_clipboard() {
     local tmp
-    tmp=$(mktemp --suffix=.txt)
-    xclip -selection clipboard -o >"$tmp" 2>/dev/null || {
+    tmp=$(mktemp --suffix=.txt) || return 1
+    if ! xclip -selection clipboard -o >"$tmp" 2>/dev/null; then
+        rm -f "$tmp"
         notify-send -u critical "Share" "Clipboard is empty"
         return 1
-    }
-    systemd-run --user --quiet --collect localsend --headless send "$tmp"
+    fi
+    # Run LocalSend in a transient unit whose shell deletes the staging file
+    # when the transfer ends; remove it ourselves if the unit can't start.
+    if ! systemd-run --user --quiet --collect sh -c \
+        'f="$1"; trap '\''rm -f "$f"'\'' EXIT; localsend --headless send "$f"' _ "$tmp"; then
+        rm -f "$tmp"
+        notify-send -u critical "Share" "Could not start transfer"
+        return 1
+    fi
 }
 
 show_share_menu() {
@@ -277,11 +317,19 @@ show_background_menu_rofi() {
     [ -d "$state_dir" ] || state_dir="$HOME/.config/omarchy/current"
     theme_dir="$state_dir/theme/backgrounds"
     [ -d "$theme_dir" ] || { notify-send -u low "No backgrounds in current theme"; return; }
-    bgs=$(ls "$theme_dir"/*.{jpg,png,jpeg,webp} 2>/dev/null | xargs -I{} basename {} | prefix_icon "")
-    [ -z "$bgs" ] && { notify-send -u low "No backgrounds found"; return; }
+    local -a files=()
+    shopt -s nullglob
+    files=("$theme_dir"/*.jpg "$theme_dir"/*.png "$theme_dir"/*.jpeg "$theme_dir"/*.webp)
+    shopt -u nullglob
+    if [ "${#files[@]}" -eq 0 ]; then
+        notify-send -u low "No backgrounds found"
+        return
+    fi
+    # Unprefixed rows: don't run strip_icon (filenames can contain spaces).
+    bgs=$(printf '%s\n' "${files[@]##*/}")
     choice=$(menu "Background" "$bgs")
     [ -z "$choice" ] && { back_to show_style_menu; return; }
-    bg=$(printf '%s\n' "$choice" | strip_icon)
+    bg="$choice"
     # Never fail silently: bg-set notifies on success, so a failure here
     # means the pick didn't resolve to a real file.
     nw-omarchy-bg-set "$theme_dir/$bg" \
@@ -292,9 +340,10 @@ show_font_menu() {
     local current options choice font
     current=$(omarchy-font-current 2>/dev/null || echo "")
     options=$(omarchy-font-list 2>/dev/null | prefix_icon "")
-    choice=$(menu "Font" "$options" "" "  $current")
+    choice=$(menu "Font" "$options" "" "$current")
     [ -z "$choice" ] && { back_to show_style_menu; return; }
-    font=$(printf '%s\n' "$choice" | strip_icon)
+    # Unprefixed rows: keep multi-word names intact.
+    font="$choice"
     omarchy-font-set "$font"
 }
 
@@ -734,14 +783,16 @@ Learn › Neovim
 Learn › Bash
 Trigger › Capture
 Trigger › Share
+Trigger › Toggle
+Trigger › Hardware
 Trigger › Nightlight
 Trigger › Idle Lock
 Trigger › Top Bar
 Trigger › Workspace Layout
 Trigger › Window Gaps
-Trigger › Laptop Display
-Trigger › Touchpad
-Trigger › Display Scaling
+Trigger › Hardware › Laptop Display
+Trigger › Hardware › Touchpad
+Trigger › Hardware › Display Scaling
 Style › Theme
 Style › Font
 Style › Background
@@ -785,8 +836,8 @@ Update › Omarchy
 Update › Channel
 Update › Config
 Update › Extra Themes
-Update › Restart
-Update › Hardware Restart
+Update › Process
+Update › Hardware
 Update › Firmware
 Update › Password
 Update › Timezone
@@ -810,14 +861,16 @@ run_search() {
         'Learn › Bash')               nw-omarchy-launch-webapp "https://devhints.io/bash" ;;
         'Trigger › Capture')          show_capture_menu ;;
         'Trigger › Share')            show_share_menu ;;
+        'Trigger › Toggle')           show_toggle_menu ;;
+        'Trigger › Hardware')         show_hardware_menu ;;
         'Trigger › Nightlight')       nw-omarchy-toggle-nightlight ;;
         'Trigger › Idle Lock')        nw-omarchy-toggle-idle ;;
         'Trigger › Top Bar')          nw-omarchy-toggle-bar ;;
         'Trigger › Workspace Layout') nw-omarchy-toggle-layout ;;
         'Trigger › Window Gaps')      nw-omarchy-toggle-gaps ;;
-        'Trigger › Laptop Display')   nw-omarchy-monitor-internal toggle ;;
-        'Trigger › Touchpad')         nw-omarchy-toggle-touchpad ;;
-        'Trigger › Display Scaling')  nw-omarchy-cycle-scaling ;;
+        'Trigger › Hardware › Laptop Display')  nw-omarchy-monitor-internal toggle ;;
+        'Trigger › Hardware › Touchpad')        nw-omarchy-toggle-touchpad ;;
+        'Trigger › Hardware › Display Scaling') nw-omarchy-cycle-scaling ;;
         'Style › Theme')              show_theme_menu ;;
         'Style › Font')               show_font_menu ;;
         'Style › Background')         show_background_menu ;;
@@ -861,8 +914,8 @@ run_search() {
         'Update › Channel')           show_update_channel_menu ;;
         'Update › Config')            show_update_config_menu ;;
         'Update › Extra Themes')      present_terminal omarchy-theme-update ;;
-        'Update › Restart')           show_update_process_menu ;;
-        'Update › Hardware Restart')  show_update_hardware_menu ;;
+        'Update › Process')           show_update_process_menu ;;
+        'Update › Hardware')          show_update_hardware_menu ;;
         'Update › Firmware')          present_terminal omarchy-update-firmware ;;
         'Update › Password')          show_update_password_menu ;;
         'Update › Timezone')          show_update_timezone ;;

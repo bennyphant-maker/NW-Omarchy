@@ -15,17 +15,36 @@
 
 set -e
 
-WATCH_DIR="$HOME/.local/state/omarchy/current"
-[ -d "$WATCH_DIR" ] || WATCH_DIR="$HOME/.config/omarchy/current"
-[ -d "$WATCH_DIR" ] || exit 0
+resolve_watch_dir() {
+    if [ -d "$HOME/.local/state/omarchy/current" ]; then
+        printf '%s\n' "$HOME/.local/state/omarchy/current"
+    elif [ -d "$HOME/.config/omarchy/current" ]; then
+        printf '%s\n' "$HOME/.config/omarchy/current"
+    fi
+}
 
 if ! command -v inotifywait >/dev/null 2>&1; then
     echo "nw-omarchy-dunst-watch: inotifywait not found (install inotify-tools)" >&2
     exit 0
 fi
 
-while inotifywait -qq -e modify -e create -e close_write "$WATCH_DIR" 2>/dev/null; do
-    # Let omarchy-theme-set-templates finish rendering before we restart.
-    sleep 0.4
-    nw-omarchy-restart-dunst >/dev/null 2>&1 || true
+# The state dir may not exist yet at session start (Omarchy creates it lazily);
+# wait for it rather than exiting. If the watched dir disappears/replaces,
+# re-resolve and re-arm.
+while :; do
+    WATCH_DIR="$(resolve_watch_dir)"
+    if [ -z "$WATCH_DIR" ]; then
+        sleep 2
+        continue
+    fi
+    while inotifywait -qq -e modify -e create -e close_write -e move -e moved_to "$WATCH_DIR" 2>/dev/null; do
+        # Let omarchy-theme-set-templates finish rendering before we restart.
+        sleep 0.4
+        nw-omarchy-restart-dunst >/dev/null 2>&1 || true
+        new_dir="$(resolve_watch_dir)"
+        if [ -n "$new_dir" ] && [ "$new_dir" != "$WATCH_DIR" ]; then
+            break
+        fi
+    done
+    sleep 0.5
 done

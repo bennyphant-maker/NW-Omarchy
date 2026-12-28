@@ -65,6 +65,7 @@ for old in "${PRE_INSTALL_REMOVE[@]}"; do
         # -R (not -Rs): leave dependencies alone; the canonical package
         # we install next will satisfy any provides= relationships.
         run sudo pacman -R --noconfirm "$old"
+        run nw-omarchy-track record pkg-removed "$old"
     fi
 done
 
@@ -133,7 +134,8 @@ if [ "${#AUR_PKGS[@]}" -gt 0 ]; then
     done
     if [ "${#aur_failed[@]}" -gt 0 ]; then
         echo
-        echo "  ⚠ AUR packages that did not install: ${aur_failed[*]}"
-        echo "  (other steps will continue. Re-run install after resolving.)"
+        echo "  ⚠ AUR packages that did not install: ${aur_failed[*]}" >&2
+        echo "  Re-run install after resolving (install stops before stamping VERSION)." >&2
+        exit 1
     fi
 fi

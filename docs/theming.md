@@ -39,8 +39,9 @@ Polybar's `include-file` and rofi's `@import` cannot try two paths at runtime,
 so `install/themed.sh` creates a stable symlink:
 
 ```
-~/.local/state/nw-omarchy/omarchy-current -> <active state dir>
+$NW_OMARCHY_STATE/omarchy-current -> <active state dir>
 ```
+(default `NW_OMARCHY_STATE` is `~/.local/state/nw-omarchy`)
 
 `default/polybar/config.ini` and `default/rofi/config.rasi` include/import
 through that symlink. Re-running `install.sh --apply` after an Omarchy upgrade

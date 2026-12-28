@@ -102,7 +102,7 @@ for src in "$THEMED_SRC"/*.tpl; do
         ts="$(date +%Y%m%d-%H%M%S)"
         sanitized="${dst#/}"; sanitized="${sanitized//\//_}"
         backup="$NW_OMARCHY_STATE/backups/${sanitized}.${ts}"
-        mkdir -p "$NW_OMARCHY_STATE/backups"
+        [ -d "$NW_OMARCHY_STATE/backups" ] || run mkdir -p "$NW_OMARCHY_STATE/backups"
         run mv "$dst" "$backup"
     fi
 
@@ -162,7 +162,7 @@ else
         ts="$(date +%Y%m%d-%H%M%S)"
         sanitized="${DUNST_LINK#/}"; sanitized="${sanitized//\//_}"
         backup="$NW_OMARCHY_STATE/backups/${sanitized}.${ts}"
-        mkdir -p "$NW_OMARCHY_STATE/backups"
+        [ -d "$NW_OMARCHY_STATE/backups" ] || run mkdir -p "$NW_OMARCHY_STATE/backups"
         run mv "$DUNST_LINK" "$backup"
     fi
     run ln -s "$DUNST_TARGET" "$DUNST_LINK"

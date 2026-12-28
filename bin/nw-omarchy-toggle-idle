@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Toggle idle-lock daemon (xss-lock; X11 parity with omarchy-toggle-idle).
+# Persist the off state so `bspc wm -r` / bspwmrc reload doesn't silently
+# restart the daemon the user just disabled.
+
+NW_OMARCHY_STATE="${NW_OMARCHY_STATE:-$HOME/.local/state/nw-omarchy}"
+FLAG="$NW_OMARCHY_STATE/idle-lock.disabled"
 
 if pgrep -x xss-lock >/dev/null 2>&1; then
     pkill -x xss-lock
+    mkdir -p "$NW_OMARCHY_STATE"
+    touch "$FLAG"
     notify-send -u low "󱫖    Stop locking computer when idle"
 else
+    rm -f "$FLAG"
     setsid xss-lock --transfer-sleep-lock -- nw-omarchy-lock >/dev/null 2>&1 &
     notify-send -u low "󱫖    Now locking computer when idle"
 fi

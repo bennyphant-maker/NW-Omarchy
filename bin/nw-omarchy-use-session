@@ -34,10 +34,31 @@ target_home="$(getent passwd "$target_user" | cut -d: -f6)"
 
 NW_CMD="$target_home/.local/share/nw-omarchy/bin/nw-omarchy-greetd-session"
 
-# ── read current command ──────────────────────────────────────────────
+# ── read current command/user ─────────────────────────────────────────
 [ -f "$CFG" ] || { echo "nw-omarchy-use-session: $CFG not found" >&2; exit 1; }
 
-current_cmd="$(awk -F'"' '/^\[initial_session\]/{s=1} s&&/^command[[:space:]]*=/{print $2; exit}' "$CFG")"
+read_initial_field() {
+    local field="$1"
+    awk -v f="$field" '
+        /^[[:space:]]*\[/ {
+            s = ($0 ~ /^[[:space:]]*\[initial_session\][[:space:]]*$/)
+            next
+        }
+        s && $0 ~ "^[[:space:]]*" f "[[:space:]]*=" {
+            if (match($0, /"[^"]*"/)) {
+                print substr($0, RSTART + 1, RLENGTH - 2)
+            } else {
+                v = $0
+                sub(/^[^=]*=[[:space:]]*/, "", v)
+                sub(/[[:space:]]*(#.*)?$/, "", v)
+                print v
+            }
+            exit
+        }
+    ' "$CFG"
+}
+current_cmd="$(read_initial_field command)"
+current_user="$(read_initial_field user)"
 
 # ── status ────────────────────────────────────────────────────────────
 if [ "${1:-status}" = status ]; then
@@ -45,10 +66,11 @@ if [ "${1:-status}" = status ]; then
         "$NW_CMD"|*nw-omarchy-greetd-session*)
             echo "autologin: nw-bspwm (X11) → $current_cmd" ;;
         "")
-            echo "autologin: no [initial_session] section in $CFG" ;;
+            echo "autologin: no [initial_session] command in $CFG" ;;
         *)
             echo "autologin: $current_cmd" ;;
     esac
+    [ -n "$current_user" ] && echo "user: $current_user"
     echo "config: $CFG"
     exit 0
 fi
@@ -72,7 +94,7 @@ case "$1" in
         ;;
 esac
 
-if [ "$current_cmd" = "$new_cmd" ]; then
+if [ "$current_cmd" = "$new_cmd" ] && [ "$current_user" = "$target_user" ]; then
     echo "already set: autologin is $label"
     exit 0
 fi
@@ -84,31 +106,61 @@ fi
 
 # ── rewrite config.toml ───────────────────────────────────────────────
 ts="$(date +%Y%m%d-%H%M%S)"
-backup_dir="$target_home/.local/state/nw-omarchy/backups"
-mkdir -p "$backup_dir"
-cp -a "$CFG" "$backup_dir/etc_greetd_config.toml.$ts"
+state_dir="${NW_OMARCHY_STATE:-$target_home/.local/state/nw-omarchy}"
+backup_dir="$state_dir/backups"
+backup="$backup_dir/etc_greetd_config.toml.$ts"
+
+# The state/backup tree belongs to the user, not root. Create it as the target
+# user so a later uninstall/track as that user can read and restore it.
+sudo -u "$target_user" mkdir -p "$backup_dir"
+cp -a "$CFG" "$backup"
 
 tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
 awk -v new="$new_cmd" -v user="$target_user" '
-    BEGIN { done = 0 }
-    /^\[initial_session\]/ {
-        insec = 1
-        printed_header = 0
+    function emit_missing() {
+        if (!seen_cmd) {
+            print "command = \"" new "\""
+            seen_cmd = 1
+            done = 1
+        }
+        if (!seen_user) {
+            print "user = \"" user "\""
+            seen_user = 1
+        }
+    }
+    BEGIN { insec = 0; seen_sec = 0; seen_cmd = 0; seen_user = 0; done = 0 }
+    {
+        if ($0 ~ /^[[:space:]]*\[/) {
+            if (insec) {
+                emit_missing()
+                insec = 0
+            }
+            if ($0 ~ /^[[:space:]]*\[initial_session\][[:space:]]*$/) {
+                seen_sec = 1
+                insec = 1
+                seen_cmd = 0
+                seen_user = 0
+            }
+            print
+            next
+        }
+        if (insec && $0 ~ /^[[:space:]]*command[[:space:]]*=/) {
+            print "command = \"" new "\""
+            seen_cmd = 1
+            done = 1
+            next
+        }
+        if (insec && $0 ~ /^[[:space:]]*user[[:space:]]*=/) {
+            print "user = \"" user "\""
+            seen_user = 1
+            next
+        }
         print
-        next
     }
-    insec && /^\[/ && !/^\[initial_session\]/ { insec = 0 }
-    insec && !printed_header && /^command[[:space:]]*=/ {
-        print "command = \"" new "\""
-        printed_header = 1
-        done = 1
-        next
-    }
-    { print }
     END {
-        if (!done) {
-            # no command line inside [initial_session] (or no section at all):
-            # append/repair a full section.
+        if (insec) emit_missing()
+        if (!seen_sec) {
             print ""
             print "[initial_session]"
             print "command = \"" new "\""
@@ -119,9 +171,22 @@ awk -v new="$new_cmd" -v user="$target_user" '
 
 cat "$tmp" > "$CFG"    # preserve ownership/permissions
 rm -f "$tmp"
+trap - EXIT
+
+# Track the rewritten config + backup in the user's manifest so uninstall
+# restores the original greetd config. Run as the target user so the manifest
+# and state tree stay user-owned.
+track_bin="$target_home/.local/share/nw-omarchy/bin/nw-omarchy-track"
+if [ -x "$track_bin" ]; then
+    sudo -u "$target_user" env NW_OMARCHY_STATE="$state_dir" \
+        "$track_bin" record file "$CFG" "$backup"
+else
+    echo "nw-omarchy-use-session: warning: $track_bin missing — config change not tracked" >&2
+fi
 
 echo "autologin set to: $label"
 echo "  command = $new_cmd"
-echo "backup: $backup_dir/etc_greetd_config.toml.$ts"
+echo "  user = $target_user"
+echo "backup: $backup"
 echo "reboot (or 'sudo systemctl restart greetd') to take effect."
 echo "note: re-running omarchy-system-login resets autologin to Hyprland."

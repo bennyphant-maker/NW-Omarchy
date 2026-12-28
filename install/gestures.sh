@@ -26,7 +26,9 @@ run() {
     fi
 }
 
-mkdir -p "$(dirname "$DST")"
+if [ ! -d "$(dirname "$DST")" ]; then
+    run mkdir -p "$(dirname "$DST")"
+fi
 
 # Already our symlink → just record + skip
 if [ -L "$DST" ] && [ "$(readlink "$DST")" = "$SRC" ]; then
@@ -40,7 +42,7 @@ if [ -e "$DST" ] || [ -L "$DST" ]; then
     ts="$(date +%Y%m%d-%H%M%S)"
     sanitized="${DST#/}"; sanitized="${sanitized//\//_}"
     backup="$NW_OMARCHY_STATE/backups/${sanitized}.${ts}"
-    mkdir -p "$NW_OMARCHY_STATE/backups"
+    [ -d "$NW_OMARCHY_STATE/backups" ] || run mkdir -p "$NW_OMARCHY_STATE/backups"
     run mv "$DST" "$backup"
 fi
 

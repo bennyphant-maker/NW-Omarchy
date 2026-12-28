@@ -155,7 +155,7 @@ def spawn_detached(cmd, env=None):
 
 def bspc_rule():
     try:
-        subprocess.run(["bspc", "rule", "-a", PICKER_CLASS,
+        subprocess.run(["bspc", "rule", "-a", PICKER_CLASS, "-o",
                         "state=floating", "sticky=on"],
                        capture_output=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
@@ -213,8 +213,8 @@ def render_card(base_pb, ring, scale, accent):
         Gdk.cairo_set_source_pixbuf(cr, base_pb, x, y)
         cr.paint()
     cr.restore()
-    if ring and base_pb is not None:
-        # accent ring hugging the rotated card
+    if ring:
+        # accent ring hugging the rotated card (also shown for art-less cards)
         rounded()
         cr.set_source_rgba(*rgba(accent, 1.0))
         cr.set_line_width(5)
@@ -244,6 +244,7 @@ class Picker(Gtk.Window):
         self.set_skip_pager_hint(True)
         self.set_keep_above(True)
         self.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+        self._closing = False
         self.connect("focus-out-event", lambda *_: (self._quit(), False)[1])
         self.connect("destroy", lambda *_: self._quit())
         self.connect("key-press-event", self._key)
@@ -370,6 +371,8 @@ class Picker(Gtk.Window):
         pb = load_cover(path, BASE_W, BASE_H)
 
         def apply():
+            if getattr(self, "_closing", False):
+                return False
             self._bases[i] = pb
             # drop cached textures so the new art is baked in on the next frame
             self._plain.pop(i, None)
@@ -483,6 +486,15 @@ class Picker(Gtk.Window):
             return ""
 
     def _quit(self):
+        if self._closing:
+            return
+        self._closing = True
+        pool = getattr(self, "_pool", None)
+        if pool is not None:
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
         Gtk.main_quit()
 
     def _key(self, _w, ev):

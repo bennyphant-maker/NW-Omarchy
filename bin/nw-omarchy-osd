@@ -12,8 +12,10 @@ Wired from sxhkd after each media/brightness key so the pill shows the value
 the key just produced.
 """
 
+import atexit
 import os
 import re
+import signal
 import subprocess
 import sys
 
@@ -107,22 +109,6 @@ def brightness_percent(device=None):
     # find the percentage wherever it is instead of at a fixed index
     m = re.search(r"(\d+)%", out)
     return int(m.group(1)) if m else 0
-
-
-def kill_previous():
-    """One pill at a time: a fresh keypress replaces the showing one."""
-    me = os.getpid()
-    out = sh("pgrep", "-f", "nw-omarchy-osd")
-    for line in out.splitlines():
-        try:
-            pid = int(line)
-        except ValueError:
-            continue
-        if pid != me:
-            try:
-                os.kill(pid, 15)
-            except OSError:
-                pass
 
 
 def css_for(c):
@@ -257,6 +243,56 @@ def place(win, w, h):
              geo.y + geo.height - BOTTOM_MARGIN - h)
 
 
+def _pidfile_path():
+    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    if not os.path.isdir(base):
+        base = "/tmp"
+    return os.path.join(base, f"nw-omarchy-osd-{os.getuid()}.pid")
+
+
+def _is_osd_pid(pid):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = f.read().split(b"\0")
+    except OSError:
+        return False
+    for raw in args[:2]:
+        if raw and os.path.basename(raw.decode("utf-8", "replace")) == "nw-omarchy-osd":
+            return True
+    return False
+
+
+def kill_previous():
+    """One pill at a time: a fresh keypress replaces the showing one."""
+    me = os.getpid()
+    path = _pidfile_path()
+    old = None
+    try:
+        with open(path) as f:
+            old = int(f.read().strip())
+    except (OSError, ValueError):
+        pass
+    if old and old != me and _is_osd_pid(old):
+        try:
+            os.kill(old, signal.SIGTERM)
+        except OSError:
+            pass
+    try:
+        with open(path, "w") as f:
+            f.write(str(me))
+    except OSError:
+        pass
+
+    def cleanup():
+        try:
+            with open(path) as f:
+                if f.read().strip() == str(me):
+                    os.unlink(path)
+        except OSError:
+            pass
+    atexit.register(cleanup)
+
+
 def main():
     kind = sys.argv[1] if len(sys.argv) > 1 else "volume"
     if kind not in ("volume", "mic", "brightness", "kbd"):
@@ -264,17 +300,9 @@ def main():
               "volume|mic|brightness|kbd", file=sys.stderr)
         sys.exit(2)
     # Kill stale pills before building so a fast key repeat doesn't stack.
-    me = os.getpid()
-    for line in sh("pgrep", "-f", "nw-omarchy-osd").splitlines():
-        try:
-            pid = int(line)
-        except ValueError:
-            continue
-        if pid != me:
-            try:
-                os.kill(pid, 15)
-            except OSError:
-                pass
+    # Use a per-user pidfile and verify /proc/<pid>/cmdline is really an OSD
+    # process (pgrep -f could match shells/editors/tests containing the name).
+    kill_previous()
     css = Gtk.CssProvider()
     css.load_from_data(css_for(theme_colors()).encode())
     Gtk.StyleContext.add_provider_for_screen(

@@ -177,7 +177,7 @@ else
     if [ -e "$OUR_CONF" ]; then
         ts="$(date +%Y%m%d-%H%M%S)"
         BACKUP="$NW_OMARCHY_STATE/backups/etc_sddm.conf.d_zz-nw-omarchy.conf.$ts"
-        mkdir -p "$NW_OMARCHY_STATE/backups"
+        [ -d "$NW_OMARCHY_STATE/backups" ] || run mkdir -p "$NW_OMARCHY_STATE/backups"
         run sudo cp -a "$OUR_CONF" "$BACKUP"
     fi
     run sudo install -m 0644 "$SRC_CONF" "$OUR_CONF"

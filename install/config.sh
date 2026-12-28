@@ -30,7 +30,9 @@ write_shim() {
     local content
     content="$(cat)"   # read from stdin
 
-    mkdir -p "$(dirname "$target")"
+    if [ ! -d "$(dirname "$target")" ]; then
+        run mkdir -p "$(dirname "$target")"
+    fi
 
     # Idempotent: if file matches expected content, just record + return.
     if [ -f "$target" ] && [ "$(cat "$target")" = "$content" ]; then
@@ -47,6 +49,7 @@ write_shim() {
         local sanitized="${target#/}"
         sanitized="${sanitized//\//_}"
         backup="$NW_OMARCHY_STATE/backups/${sanitized}.${ts}"
+        [ -d "$NW_OMARCHY_STATE/backups" ] || run mkdir -p "$NW_OMARCHY_STATE/backups"
         run cp -a "$target" "$backup"
     fi
 
@@ -54,7 +57,6 @@ write_shim() {
         printf '[dry] write %s (%d bytes)\n' "$target" "${#content}"
     else
         printf '+ write %s (%d bytes)\n' "$target" "${#content}"
-        mkdir -p "$(dirname "$target")"
         printf '%s\n' "$content" > "$target"
     fi
 

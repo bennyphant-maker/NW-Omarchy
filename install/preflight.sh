@@ -46,11 +46,18 @@ else
     echo "preflight note: sudo will prompt for password during install"
 fi
 
-# Home writable + state-dir parent writable (state dir itself is created lazily)
+# Home writable + state-dir parent writable (state dir itself is created
+# lazily by track/install; preflight must not create anything, even in
+# --apply, and a missing ancestor is fine as long as the nearest existing
+# ancestor is writable).
 [ -w "$HOME" ] || fail "\$HOME not writable"
-state_parent="$(dirname "$NW_OMARCHY_STATE")"
-mkdir -p "$state_parent"
-[ -w "$state_parent" ] || fail "state dir parent not writable: $state_parent"
-ok "state dir parent writable: $state_parent"
+state_dir="${NW_OMARCHY_STATE:-$HOME/.local/state/nw-omarchy}"
+state_parent="$(dirname "$state_dir")"
+probe="$state_parent"
+while [ ! -e "$probe" ] && [ "$probe" != "/" ]; do
+    probe="$(dirname "$probe")"
+done
+[ -d "$probe" ] && [ -w "$probe" ] || fail "state dir ancestor not writable: $probe"
+ok "state dir parent writable (via $probe): $state_parent"
 
 echo "preflight: all checks passed"

@@ -8,16 +8,72 @@ MOUSE=(-hover-select -me-select-entry '' -me-accept-entry MousePrimary)
 
 rfkill unblock wifi 2>/dev/null || true
 
-# One row per network (strongest band first), connected ones marked.
+# Parse nmcli terse output, unescaping `\:` and `\\`, then emit TSV:
+# ACTIVE<TAB>SSID<TAB>SIGNAL<TAB>SECURITY
+parse_wifi_terse() {
+    awk '
+        function split_fields(line, arr,    i, c, n, f, esc) {
+            n = 1; f = ""; esc = 0
+            for (i = 1; i <= length(line); i++) {
+                c = substr(line, i, 1)
+                if (esc) { f = f c; esc = 0; continue }
+                if (c == "\\") { esc = 1; continue }
+                if (c == ":") { arr[n++] = f; f = ""; continue }
+                f = f c
+            }
+            if (esc) f = f "\\"
+            arr[n] = f
+            return n
+        }
+        {
+            n = split_fields($0, a)
+            if (n != 4) next
+            printf "%s\t%s\t%s\t%s\n", a[1], a[2], a[3], a[4]
+        }
+    '
+}
+
 list_networks() {
     nmcli -t -f ACTIVE,SSID,SIGNAL,SECURITY device wifi list 2>/dev/null |
-        sort -t: -k3,3nr |
-        awk -F: '!seen[$2]++ {
+        parse_wifi_terse |
+        sort -t $'\t' -k3,3nr |
+        awk -F '\t' '!seen[$2]++ && $2 != "" {
             tag = ($1 == "yes") ? "  ✓" : ""
             sec = ($4 == "") ? "open" : $4
             printf "%s%s  %s%%  %s\n", $2, tag, $3, sec
         }'
 }
+
+# Build a map from displayed row -> real SSID (handles colons, backslashes,
+# double spaces) using nmcli's structured output, without parsing the row back.
+declare -A SSID_BY_ROW=()
+declare -A SEC_BY_ROW=()
+rows=""
+while IFS=$'\t' read -r active ssid signal sec; do
+    [ -n "$ssid" ] || continue
+    # Keep the first (strongest) entry per SSID.
+    if [ -n "${SSID_BY_ROW[__seen_$ssid]+x}" ]; then
+        continue
+    fi
+    SSID_BY_ROW[__seen_$ssid]=1
+    tag=""
+    [ "$active" = "yes" ] && tag="  ✓"
+    sec_disp="${sec:-open}"
+    row="${ssid}${tag}  ${signal}%  ${sec_disp}"
+    SSID_BY_ROW["$row"]="$ssid"
+    SEC_BY_ROW["$row"]="$sec"
+    rows+="${row}"$'\n'
+done < <(nmcli -t -f ACTIVE,SSID,SIGNAL,SECURITY device wifi list 2>/dev/null |
+         parse_wifi_terse | sort -t $'\t' -k3,3nr)
+
+[ -n "$rows" ] || { notify-send -u critical "Wifi" "No networks found"; exit 1; }
+
+choice=$(printf '%s' "$rows" | rofi -dmenu -i -p "wifi" "${MOUSE[@]}")
+[ -z "$choice" ] && exit 0
+
+ssid="${SSID_BY_ROW[$choice]:-}"
+sec="${SEC_BY_ROW[$choice]:-}"
+[ -n "$ssid" ] || exit 0
 
 # Connect to a password-protected SSID without exposing the passphrase in
 # nmcli's argv (/proc/<pid>/cmdline is world-readable). Use omarchy's helper
@@ -57,13 +113,6 @@ connect_secured() {
     nmcli connection modify uuid "$uuid" connection.autoconnect yes >/dev/null 2>&1 || true
     return 0
 }
-
-choice=$(list_networks | rofi -dmenu -i -p "wifi" "${MOUSE[@]}")
-[ -z "$choice" ] && exit 0
-
-ssid=${choice%%  *}
-sec=$(nmcli -t -f SSID,SECURITY device wifi list 2>/dev/null |
-          awk -F: -v s="$ssid" '$1 == s { print $2; exit }')
 
 if [ -n "$sec" ]; then
     pw=$(rofi -dmenu -password -p "$ssid" "${MOUSE[@]}")

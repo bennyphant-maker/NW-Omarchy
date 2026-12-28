@@ -38,20 +38,23 @@ which is incompatible with the arch xorg-server's ABIs. That's why the swap must
 
 XLibre is the last step of the regular install pipeline (`install/xlibre.sh`, run by `install/all.sh`). The same `./install.sh --apply` that lays down the bspwm session also handles the X server swap. Pipeline:
 
-1. Trust the XLibre signing key `0C92313001CFCA27627B9098B97F7C613F359424` (skip if trusted)
-2. Append the `[xlibre-stable]` repo (`https://packages.xlibre.net/arch/stable/$arch`) to `/etc/pacman.conf` (skip if present). An old `[xlibre]` entry pointing at the retired `x11libre.net` mirror is backed up and repointed in place, since that mirror was shut down on 2026-08-12 and a dead repo fails every `pacman -Sy`
-3. `pacman -Sy`
+1. Trust the XLibre signing key `0C92313001CFCA27627B9098B97F7C613F359424` (skip if trusted), recorded as `pacman-key` in the manifest
+2. Append the `[xlibre-stable]` repo (`https://packages.xlibre.net/arch/stable/$arch`) to `/etc/pacman.conf` (skip if present), backing up `/etc/pacman.conf` in the manifest first. An old `[xlibre]` entry pointing at the retired `x11libre.net` mirror is repointed in place and renamed `[xlibre-stable]`, since that mirror was shut down on 2026-08-12 and a dead repo fails every `pacman -Sy`
+3. `sudo pacman -Syu --noconfirm` — a full upgrade rather than bare `-Sy` (Arch does not support partial upgrades)
 4. Compute the install set from installed `xorg-*` / `xf86-*` packages — or, if no `xorg-server` is present (a Wayland-only omarchy), install XLibre fresh so the bspwm session has an X server at all
 5. Validate every computed target against the synced repo, dropping any with no build (one missing target aborts the *whole* `pacman -S`, which would leave xorg-server in place)
 6. Install via `yes | pacman -S --needed` (**not** `--noconfirm`). `xlibre-xserver` declares both `conflicts=` and `provides=` for `xorg-server`, but `--noconfirm` answers the resulting "Remove xorg-server? [y/N]" prompt with the default *No* and aborts with "unresolvable package conflicts". Feeding `yes` resolves the conflict atomically in one transaction.
+7. Record every newly installed XLibre package as `pkg`, and every xorg-server/xf86-input/xf86-video package the swap displaced as `pkg-removed` (diffing the pre-swap package snapshot against the post-swap state).
 
-Idempotent: re-running `install.sh --apply` on a fully-migrated system is a no-op. After it finishes: **reboot**. The running X session is still using the old binary; the swapped files only take effect on next session start.
+Idempotent: re-running `install.sh --apply` on a fully-migrated system is a no-op (it still repairs a stale repo entry or untrusted key). Dry-run never calls sudo or pacman-key; it previews the computed install set and tracking actions. After it finishes: **reboot**. The running X session is still using the old binary; the swapped files only take effect on next session start.
 
 `bin/nw-omarchy-xlibre-migrate` is a no-op stub until 1.0. Pre-1.0 the rule is "every install starts from a known-good state" — there's no upgrade story yet, so a separate migration tool would be redundant. It will get a body once 1.0+ tags ship and we need to express deltas between them.
 
 ## Revert
 
-Manual until the migrate tool grows up post-1.0:
+`nw-omarchy-uninstall --apply` now reverses the tracked swap: it removes the XLibre packages it recorded, restores `/etc/pacman.conf` from the backup, reinstalls the displaced xorg/xf86 packages (`pkg-removed`), and deletes the signing key it trusted. Review with `nw-omarchy-uninstall` (dry-run) first.
+
+Manual revert (e.g. after uninstall or from a TTY):
 
 ```bash
 sudo pacman -S xorg-server xorg-server-common xf86-input-libinput

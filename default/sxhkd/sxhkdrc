@@ -368,7 +368,7 @@ super + ctrl + alt + t
 
 # Show battery remaining
 super + ctrl + alt + b
-    sh -c 'notify-send -u low "$(omarchy-battery-status 2>/dev/null || cat /sys/class/power_supply/BAT0/capacity 2>/dev/null && echo "%")"'
+    sh -c 'msg=$(omarchy-battery-status 2>/dev/null); if [ -z "$msg" ]; then cap=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1); msg="${cap:+${cap}%}"; fi; notify-send -u low "${msg:-Battery status unavailable}"'
 
 #─── multimedia keys ──────────────────────────────────────────────────
 # Volume/brightness keys also show the omarchy-style HUD pill

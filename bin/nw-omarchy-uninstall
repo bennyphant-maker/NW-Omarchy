@@ -24,8 +24,10 @@ Reads \$NW_OMARCHY_STATE/manifest.tsv in reverse and undoes every recorded actio
   pkg          → pacman -Rns
   pkg-skip     → ignored (was pre-existing)
   symlink/file → remove + restore backup if any
-  xsession     → sudo rm
+  xsession     → sudo rm + restore backup if any
   dir          → rmdir if empty
+  pkg-removed  → reinstall a package the install displaced (e.g. XLibre swap)
+  pacman-key   → remove a signing key trusted by the install
 
 Default is --dry-run.
 --keep-state preserves the manifest + backups for inspection.
@@ -57,6 +59,20 @@ apply() {
     fi
 }
 
+# A symlink is ours only if it points into the repo, our state dir, or an
+# Omarchy theme state dir. A user-replaced symlink pointing elsewhere must not
+# be deleted/overwritten during uninstall.
+symlink_is_ours() {
+    local dest
+    dest="$(readlink "$1" 2>/dev/null || true)"
+    [ -n "$dest" ] || return 1
+    case "$dest" in
+        "$NW_OMARCHY_PATH"/*|"$NW_OMARCHY_STATE"/*) return 0 ;;
+        "$HOME/.local/state/omarchy"/*|"$HOME/.config/omarchy"/*) return 0 ;;
+    esac
+    return 1
+}
+
 if [ "$DRY_RUN" = "1" ]; then
     echo "==> nw-omarchy uninstall: DRY RUN — pass --apply to actually undo."
 else
@@ -69,6 +85,13 @@ mapfile -t LINES < <(tail -n +2 "$MANIFEST" | tac)
 
 # Pass 1: undo file/symlink/xsession/dir actions.
 PKGS=()
+REMOVED_PKGS=()
+KEYS=()
+declare -A IS_INSTALLED=()
+while IFS= read -r installed_pkg; do
+    [ -n "$installed_pkg" ] && IS_INSTALLED["$installed_pkg"]=1
+done < <(pacman -Qq 2>/dev/null || true)
+
 for line in "${LINES[@]}"; do
     IFS=$'\t' read -r ts action target backup <<<"$line"
     case "$action" in
@@ -77,12 +100,32 @@ for line in "${LINES[@]}"; do
             ;;
         pkg-skip)
             ;; # leave alone
+        pkg-removed)
+            REMOVED_PKGS+=("$target")
+            ;;
+        pacman-key)
+            KEYS+=("$target")
+            ;;
         symlink)
+            local_skip=0
             if [ -L "$target" ]; then
-                apply rm -- "$target"
+                if symlink_is_ours "$target"; then
+                    if [[ "$target" == /usr/* || "$target" == /etc/* ]]; then
+                        apply sudo rm -- "$target"
+                    else
+                        apply rm -- "$target"
+                    fi
+                else
+                    echo "warning: keeping $target — symlink no longer points into nw-omarchy" >&2
+                    local_skip=1
+                fi
             fi
-            if [ "$backup" != "-" ] && [ -e "$backup" ]; then
-                apply mv -- "$backup" "$target"
+            if [ "$local_skip" = 0 ] && [ "$backup" != "-" ] && [ -e "$backup" ]; then
+                if [[ "$target" == /usr/* || "$target" == /etc/* ]]; then
+                    apply sudo mv -- "$backup" "$target"
+                else
+                    apply mv -- "$backup" "$target"
+                fi
             fi
             ;;
         file)
@@ -105,6 +148,9 @@ for line in "${LINES[@]}"; do
             if [ -e "$target" ]; then
                 apply sudo rm -- "$target"
             fi
+            if [ "$backup" != "-" ] && [ -e "$backup" ]; then
+                apply sudo mv -- "$backup" "$target"
+            fi
             ;;
         dir)
             if [ -d "$target" ] && [ -z "$(ls -A "$target" 2>/dev/null)" ]; then
@@ -121,18 +167,110 @@ for line in "${LINES[@]}"; do
     esac
 done
 
-# Pass 2: package removal in one batch (let pacman resolve deps).
+FAILURES=0
+
+# Pass 2: remove packages we installed. Filter against the literal installed
+# package set so a package already removed/replaced does not abort the whole
+# uninstall. If the batch transaction fails (e.g. one package is now required
+# by something else), fall back to per-package removal so the rest still go.
 if [ "${#PKGS[@]}" -gt 0 ]; then
-    echo
-    echo "==> removing packages we installed: ${PKGS[*]}"
-    apply sudo pacman -Rns --noconfirm "${PKGS[@]}"
+    TO_REMOVE=()
+    for p in "${PKGS[@]}"; do
+        if [ -n "${IS_INSTALLED[$p]:-}" ]; then
+            TO_REMOVE+=("$p")
+        else
+            echo "  already absent: $p"
+        fi
+    done
+    if [ "${#TO_REMOVE[@]}" -gt 0 ]; then
+        echo
+        echo "==> removing packages we installed: ${TO_REMOVE[*]}"
+        if [ "$DRY_RUN" = "1" ]; then
+            apply sudo pacman -Rns --noconfirm "${TO_REMOVE[@]}"
+        elif ! apply sudo pacman -Rns --noconfirm "${TO_REMOVE[@]}"; then
+            echo "warning: batch package removal failed; retrying one at a time" >&2
+            for p in "${TO_REMOVE[@]}"; do
+                if ! apply sudo pacman -Rns --noconfirm "$p"; then
+                    echo "warning: could not remove package: $p" >&2
+                    FAILURES=$((FAILURES + 1))
+                fi
+            done
+        fi
+    fi
 fi
 
-# Pass 3: wipe state, unless told otherwise.
-if [ "$KEEP_STATE" = "0" ]; then
+# Pass 2b: reinstall packages the installer displaced (e.g. xorg-server and
+# xf86 drivers removed by the XLibre swap, or an AUR predecessor replaced by
+# packages.sh). Official repo packages go through pacman; AUR-only ones go
+# through the detected AUR helper when available.
+if [ "${#REMOVED_PKGS[@]}" -gt 0 ]; then
+    RESTORE_REPO=()
+    RESTORE_AUR=()
+    AUR_HELPER=""
+    for h in yay paru; do
+        if command -v "$h" >/dev/null 2>&1; then AUR_HELPER="$h"; break; fi
+    done
+    for p in "${REMOVED_PKGS[@]}"; do
+        if pacman -Qq "$p" >/dev/null 2>&1; then
+            echo "  already present: $p"
+        elif pacman -Si "$p" >/dev/null 2>&1; then
+            RESTORE_REPO+=("$p")
+        elif [ -n "$AUR_HELPER" ]; then
+            RESTORE_AUR+=("$p")
+        else
+            echo "warning: displaced package not available in repos or AUR helper — not restoring: $p" >&2
+            if [ "$DRY_RUN" = "0" ]; then FAILURES=$((FAILURES + 1)); fi
+        fi
+    done
+    if [ "${#RESTORE_REPO[@]}" -gt 0 ]; then
+        echo
+        echo "==> restoring packages displaced by install: ${RESTORE_REPO[*]}"
+        if [ "$DRY_RUN" = "1" ]; then
+            apply sudo pacman -S --needed --noconfirm "${RESTORE_REPO[@]}"
+        elif ! apply sudo pacman -S --needed --noconfirm "${RESTORE_REPO[@]}"; then
+            echo "warning: could not restore all displaced packages: ${RESTORE_REPO[*]}" >&2
+            FAILURES=$((FAILURES + 1))
+        fi
+    fi
+    if [ "${#RESTORE_AUR[@]}" -gt 0 ]; then
+        echo
+        echo "==> restoring AUR packages displaced by install: ${RESTORE_AUR[*]}"
+        if [ "$DRY_RUN" = "1" ]; then
+            apply "$AUR_HELPER" -S --needed --noconfirm "${RESTORE_AUR[@]}"
+        elif ! apply "$AUR_HELPER" -S --needed --noconfirm "${RESTORE_AUR[@]}"; then
+            echo "warning: could not restore all displaced AUR packages: ${RESTORE_AUR[*]}" >&2
+            FAILURES=$((FAILURES + 1))
+        fi
+    fi
+fi
+
+# Pass 2c: drop signing keys the installer added to pacman's keyring.
+if [ "${#KEYS[@]}" -gt 0 ]; then
     echo
-    apply rm -rf -- "$NW_OMARCHY_STATE"
+    echo "==> removing pacman signing keys added by install: ${KEYS[*]}"
+    for k in "${KEYS[@]}"; do
+        if ! apply sudo pacman-key --delete "$k"; then
+            echo "warning: could not remove pacman key: $k" >&2
+            FAILURES=$((FAILURES + 1))
+        fi
+    done
+fi
+
+# Pass 3: wipe state, unless told otherwise. Keep it on failure so a re-run
+# can retry the remaining package actions.
+if [ "$KEEP_STATE" = "0" ]; then
+    if [ "$FAILURES" -gt 0 ]; then
+        echo
+        echo "==> keeping $NW_OMARCHY_STATE because some package actions failed"
+    else
+        echo
+        apply rm -rf -- "$NW_OMARCHY_STATE"
+    fi
 fi
 
 echo
 echo "==> uninstall $([ "$DRY_RUN" = "1" ] && echo '(dry-run) ')complete"
+if [ "$FAILURES" -gt 0 ]; then
+    echo "==> $FAILURES package action(s) failed — manifest kept; fix and re-run." >&2
+    exit 1
+fi

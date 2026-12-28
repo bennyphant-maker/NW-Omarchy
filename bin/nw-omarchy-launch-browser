@@ -1,27 +1,88 @@
 #!/usr/bin/env bash
-# X11 port of omarchy-launch-browser. Resolves the user's default browser via
-# xdg-settings, translates `--private` to the browser-specific incognito flag,
-# and execs it via setsid (so it survives sxhkd's controlling terminal).
+# X11 port of omarchy-launch-browser. Resolves the user's real default browser
+# (skipping Omarchy's routing entry), translates `--private` to the
+# browser-specific flag, and execs it via setsid (so it survives sxhkd).
 
 set -e
 
-default_browser=$(xdg-settings get default-web-browser 2>/dev/null || true)
-[ -z "$default_browser" ] && default_browser="chromium.desktop"
+resolve_default_browser_id() {
+    local id=""
+    # Omarchy 4's helper skips its own omarchy-browser.desktop routing entry
+    # and returns the actual browser entry.
+    if command -v omarchy-cmd-default-browser >/dev/null 2>&1; then
+        id="$(omarchy-cmd-default-browser 2>/dev/null || true)"
+    fi
+    if [ -z "$id" ] || [ "$id" = "omarchy-browser.desktop" ] || [ "$id" = "omarchy-browser" ]; then
+        local xdg_id
+        xdg_id="$(xdg-settings get default-web-browser 2>/dev/null || true)"
+        if [ -n "$xdg_id" ] && [ "$xdg_id" != "omarchy-browser.desktop" ] && [ "$xdg_id" != "omarchy-browser" ]; then
+            id="$xdg_id"
+        else
+            id=""
+        fi
+    fi
+    printf '%s' "$id"
+}
 
-browser_exec=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' \
-    {"$HOME"/.local,"$HOME"/.nix-profile,/usr}/share/applications/"$default_browser" \
-    2>/dev/null | head -1)
+desktop_exec() {
+    local id="$1" dir line
+    case "$id" in *.desktop) ;; *) id="$id.desktop" ;; esac
+    for dir in "$HOME/.local/share/applications" \
+               "$HOME/.nix-profile/share/applications" \
+               /usr/local/share/applications \
+               /usr/share/applications \
+               /var/lib/flatpak/exports/share/applications; do
+        [ -f "$dir/$id" ] || continue
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+                Exec=*)
+                    line=${line#Exec=}
+                    if [[ "$line" == \"* ]]; then
+                        line=${line#\"}
+                        printf '%s' "${line%%\"*}"
+                    else
+                        printf '%s' "${line%%[[:space:]]*}"
+                    fi
+                    return 0
+                    ;;
+            esac
+        done < "$dir/$id"
+    done
+    return 1
+}
 
-[ -z "$browser_exec" ] && { echo "could not resolve $default_browser" >&2; exit 1; }
-
-# Determine the per-browser incognito/private flag.
-if "$browser_exec" --help 2>/dev/null | grep -qE 'MOZ_LOG|firefox|private-window'; then
-    private_flag="--private-window"
-elif [[ $browser_exec == *edge* ]]; then
-    private_flag="--inprivate"
-else
-    private_flag="--incognito"
+default_browser="$(resolve_default_browser_id)"
+if [ -z "$default_browser" ]; then
+    for cand in google-chrome.desktop brave-browser.desktop chromium.desktop; do
+        if browser_exec="$(desktop_exec "$cand")"; then
+            default_browser="$cand"
+            break
+        fi
+    done
 fi
+[ -n "$default_browser" ] || { echo "could not resolve default browser" >&2; exit 1; }
+
+if [ -z "${browser_exec:-}" ] || [ "${browser_exec:-}" = "omarchy-launch-browser" ]; then
+    browser_exec="$(desktop_exec "$default_browser")" || {
+        echo "could not resolve $default_browser" >&2; exit 1; }
+fi
+[ -n "$browser_exec" ] || { echo "could not resolve $default_browser" >&2; exit 1; }
+if [[ "$browser_exec" != */* ]]; then
+    resolved="$(command -v "$browser_exec" 2>/dev/null || true)"
+    [ -n "$resolved" ] && browser_exec="$resolved"
+fi
+
+lower="$(printf '%s' "${browser_exec##*/}" | tr '[:upper:]' '[:lower:]')"
+
+# Determine the per-browser incognito/private flag from the resolved binary
+# name (no --help probing: launching help can start a GUI or probe slowly).
+private_flag="--incognito"
+case "$lower" in
+    *firefox*|*zen*|*librewolf*|*waterfox*|*floorp*|*mullvad*|*tor-browser*)
+        private_flag="--private-window" ;;
+    *edge*)  private_flag="--inprivate" ;;
+    *opera*) private_flag="--private" ;;
+esac
 
 # Translate any literal `--private` arg to the resolved per-browser flag.
 args=()
@@ -34,10 +95,13 @@ done
 # --ozone-platform=wayland hardcoded. Inside an X11 session that kills the
 # browser at startup ("Failed to connect to Wayland display"). Chromium's
 # CLI parser uses last-wins for --ozone-platform, so appending x11 here
-# overrides the conf-file flag without us having to touch the conf file
-# (which is correct for Hyprland — leave it alone).
-if [ "${XDG_SESSION_TYPE:-}" = "x11" ] && [[ "$browser_exec" =~ (brave|chromium|chrome|edge|opera|vivaldi|helium) ]]; then
-    args=(--ozone-platform=x11 "${args[@]}")
-fi
+# overrides the conf-file flag without us having to touch the conf file.
+case "$lower" in
+    *brave*|*chromium*|*chrome*|*edge*|*opera*|*vivaldi*|*helium*)
+        if [ "${XDG_SESSION_TYPE:-}" = "x11" ] || { [ -n "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; }; then
+            args=(--ozone-platform=x11 "${args[@]}")
+        fi
+        ;;
+esac
 
 exec setsid "$browser_exec" "${args[@]}"
